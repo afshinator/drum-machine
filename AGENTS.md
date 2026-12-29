@@ -1,8 +1,10 @@
 # drum-machine
 
-Local-first React Native/Expo/React Native Web drum machine for native iOS/Android and desktop browsers. The canonical living project record (goals, approved decisions D1–D115, requirements, exclusions, verification gates) is `~/Downloads/drum-machine-architecture (3).md`; preserve its decisions and do not duplicate it here.
+Local-first React Native/Expo/React Native Web drum machine for native iOS/Android and desktop browsers. The owner-supplied canonical living project record owns approved decisions, status/evidence and owner instructions; the production GitHub repository is authoritative for actual code, committed documentation and tracker state when inspected. Verify the living record's current revision; pause and reconcile if sources are stale, unavailable or disagree. Do not duplicate or copy the living record here.
 
-Engineering rules: strict TypeScript and Zod at untrusted boundaries; behavior-first tests with independently established expectations (D93); no production implementation, device tests, paid builds, dependency changes, issue publication or deployment without explicit owner authorization; do not modify the separate audio feasibility spike at `~/Documents/dev/drum-machine-audio-spike`.
+Before consequential work, read this file, `docs/engineering-quality.md`, relevant `GLOSSARY.md`/ADRs, installed skill instructions, the approved spec/ticket and the current living record. Follow `docs/engineering-quality.md` (repo derivative of living-record D116–D117) and the installed Matt Pocock skills plus Ponytail. Strict TypeScript and Zod at untrusted boundaries; exact production dependency pins are not approved (spike versions are candidates only; verify released-version compatibility at authorized scaffold). Public repo and issues hold safe references only — no machine paths, private evidence or living-record copies. Do not modify the separate audio feasibility spike repository.
+
+Approval gates: no commit/push of docs or setup, issue publication, ticket creation, dependency change, implementation, device test/build, sample acquisition or deployment without explicit owner authorization. Never add co-authors to commits. Handoffs report the living-record revision used, commit/branch/tracker refs, deliverables, evidence, findings, outstanding gates and next owner decision.
 
 ## Agent skills
 
