@@ -7,7 +7,6 @@ const config: ExpoConfig = {
   name: 'Drum Machine',
   slug: 'drum-machine',
   version: '0.1.0',
-  orientation: 'portrait',
   userInterfaceStyle: 'light',
   web: { bundler: 'metro', output: 'single' },
   ...(basePath === '/' ? {} : { experiments: { baseUrl: basePath } }),
