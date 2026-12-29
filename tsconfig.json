@@ -1,0 +1,21 @@
+{
+  "extends": "expo/tsconfig.base",
+  "compilerOptions": {
+    "strict": true,
+    "noUncheckedIndexedAccess": true,
+    "exactOptionalPropertyTypes": true,
+    "allowImportingTsExtensions": true,
+    "noEmit": true,
+    "types": ["jest", "node"]
+  },
+  "include": [
+    "App.tsx",
+    "App.test.tsx",
+    "index.ts",
+    "app.config.ts",
+    "src",
+    "scripts",
+    "tests",
+    "playwright.config.ts"
+  ]
+}
