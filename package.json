@@ -17,7 +17,7 @@
     "e2e": "npm run build:web && playwright test",
     "e2e:subpath": "npm run build:web:subpath && EXPO_BASE_PATH=/drum-machine/ playwright test",
     "doctor": "expo-doctor",
-    "ci": "npm run typecheck && npm run lint && npm test && npm run e2e && npm run e2e:subpath"
+    "ci": "npm run typecheck && npm run lint && npm test && npm run e2e && npm run e2e:subpath && npm run doctor"
   },
   "dependencies": {
     "@expo/metro-runtime": "~58.0.19",

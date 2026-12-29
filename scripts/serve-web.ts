@@ -1,7 +1,8 @@
 import { createReadStream, statSync } from 'node:fs';
 import { createServer } from 'node:http';
-import { extname, normalize, resolve } from 'node:path';
+import { extname, resolve } from 'node:path';
 import { normalizeBasePath } from '../src/config/basePath.ts';
+import { resolveStaticRequest } from '../src/config/servePath.ts';
 
 const distDir = resolve(process.env.DIST_DIR ?? 'dist');
 const basePath = normalizeBasePath(process.env.EXPO_BASE_PATH);
@@ -21,17 +22,9 @@ const mimeTypes: Record<string, string> = {
 
 createServer((request, response) => {
   const pathname = new URL(request.url ?? '/', `http://127.0.0.1:${port}`).pathname;
-  const basePrefix = basePath === '/' ? '' : basePath.slice(0, -1);
-  const inBase = basePath === '/' || pathname === basePrefix || pathname.startsWith(basePath);
-  if (!inBase) {
+  const filePath = resolveStaticRequest(pathname, basePath, distDir);
+  if (filePath === null) {
     response.writeHead(404).end('Not found');
-    return;
-  }
-  const relativeUrl = basePath === '/' ? pathname : pathname.slice(basePrefix.length);
-  const relative = relativeUrl === '/' ? '/index.html' : relativeUrl;
-  const filePath = resolve(distDir, `.${normalize(relative)}`);
-  if (!filePath.startsWith(distDir)) {
-    response.writeHead(403).end('Forbidden');
     return;
   }
   try {

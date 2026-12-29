@@ -13,9 +13,13 @@ describe('normalizeBasePath', () => {
     expect(normalizeBasePath('/a/b')).toBe('/a/b/');
   });
 
-  it('rejects URLs and traversal', () => {
+  it('rejects URLs, protocol-relative and unsafe segments', () => {
     expect(() => normalizeBasePath('https://example.com/app')).toThrow();
+    expect(() => normalizeBasePath('//example.com/app')).toThrow();
     expect(() => normalizeBasePath('/app?x=1')).toThrow();
     expect(() => normalizeBasePath('/../app')).toThrow();
+    expect(() => normalizeBasePath('/a//b')).toThrow();
+    expect(() => normalizeBasePath('/a/./b')).toThrow();
+    expect(() => normalizeBasePath('/a\\b')).toThrow();
   });
 });

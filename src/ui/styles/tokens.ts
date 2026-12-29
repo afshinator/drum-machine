@@ -14,7 +14,4 @@ export const tokens = {
     screen: 24,
     gap: 8,
   },
-  sizing: {
-    minTapTarget: 44,
-  },
 } as const;
