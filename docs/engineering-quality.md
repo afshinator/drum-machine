@@ -1,6 +1,6 @@
 # Engineering quality and verification protocol
 
-Supplements the installed Matt Pocock skills and Ponytail. Code quality, architectural integrity and verifiable correctness are the highest-priority requirements for this project. Decision basis verified against living record revision 27 (D1–D117); this repo document is the concise operational derivative of the living record's D116–D117, not a second project specification or canonical record.
+Supplements the installed Matt Pocock skills and Ponytail. Code quality, architectural integrity and verifiable correctness are the highest-priority requirements for this project. Decision basis verified against living record revision 30 (D1–D118); this repo document is the concise operational derivative of the living record's D116–D117, not a second project specification or canonical record.
 
 ## 1. Evidence requirements
 
@@ -19,6 +19,7 @@ Supplements the installed Matt Pocock skills and Ponytail. Code quality, archite
 - No speculative abstractions, unnecessary wrappers, redundant state, duplicated logic or premature generalization.
 - Use existing libraries and framework capabilities instead of unnecessary custom infrastructure.
 - Do not hardcode deployment destinations, machine-specific paths or unjustified resource limits.
+- Shared visual styling (D118): keep one authoritative styling source in a clearly discoverable UI styling area with typed design tokens and named React Native StyleSheet-style declarations consumed by RN/RNW; no duplicated design values, scattered static inline styles, competing web/native stylesheets or styling libraries/CSS-in-JS without justification and approval. Runtime computed geometry stays in presentation/projection logic, not the stylesheet area; necessary static platform variants and exceptions stay centrally discoverable next to shared definitions with documented reasons; no theming/design-system mandate.
 - Apply Ponytail and the project's approved static analysis and formatting tools.
 - Do not optimize for arbitrary file lengths, test counts or coverage percentages.
 
