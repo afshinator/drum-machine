@@ -83,9 +83,12 @@ export function createTransportEngine(config: TransportEngineConfig): TransportE
   const currentPositionMs = (): number => {
     switch (state.kind) {
       case 'playing':
-        return activeBackend
-          ? Math.max(state.resumePositionMs, activeBackend.nowMs() - state.anchorAudioMs)
-          : state.resumePositionMs;
+        if (!activeBackend) return state.resumePositionMs;
+        try {
+          return Math.max(state.resumePositionMs, activeBackend.nowMs() - state.anchorAudioMs);
+        } catch {
+          return state.resumePositionMs;
+        }
       case 'paused':
         return state.positionMs;
       default:
@@ -173,7 +176,13 @@ export function createTransportEngine(config: TransportEngineConfig): TransportE
     if (state.kind !== 'playing' || !activeBackend) return;
     const playing = state;
     const backend = activeBackend;
-    const musicalNow = Math.max(playing.resumePositionMs, backend.nowMs() - playing.anchorAudioMs);
+    let musicalNow: number;
+    try {
+      musicalNow = Math.max(playing.resumePositionMs, backend.nowMs() - playing.anchorAudioMs);
+    } catch (clockError) {
+      failPlayback(`clock: ${errorMessage(clockError)}`);
+      return;
+    }
     const targetFrontierMs = musicalNow + lookaheadMs;
 
     if (musicalNow > playing.frontierMs) {
@@ -305,7 +314,13 @@ export function createTransportEngine(config: TransportEngineConfig): TransportE
     }
     activeBackend = backend;
     error = null;
-    const startAudioMs = backend.nowMs() + startupHeadroomMs;
+    let startAudioMs: number;
+    try {
+      startAudioMs = backend.nowMs() + startupHeadroomMs;
+    } catch (clockError) {
+      failPlayback(`clock: ${errorMessage(clockError)}`);
+      return;
+    }
     state = {
       kind: 'playing',
       startAudioMs,

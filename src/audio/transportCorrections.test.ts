@@ -486,4 +486,60 @@ describe('T4 corrections', () => {
     expect(backend1.scheduled).toEqual([]);
     expect(engine.getSnapshot()).toMatchObject({ state: 'stopped', error: null });
   });
+
+  it('T4R2: handles synchronous audio-clock failure during initial wake without misleading state', async () => {
+    const clock: Clock = { value: 0 };
+    const backend = new FakeBackend(clock);
+    let nowCalls = 0;
+    backend.nowMs = () => {
+      nowCalls += 1;
+      if (nowCalls === 2) throw new Error('clock unavailable');
+      return clock.value;
+    };
+    const manual = createManualScheduler();
+    const engine = createTransportEngine({
+      createBackend: () => backend,
+      scheduler: manual.scheduler,
+      lookaheadMs: 250,
+      wakeIntervalMs: 50,
+      startupHeadroomMs: 100,
+      getDocument: () => fixtureDocument(),
+    });
+
+    await expect(engine.play()).resolves.toBeUndefined();
+    expect(engine.getSnapshot()).toMatchObject({
+      state: 'stopped',
+      error: expect.stringContaining('clock unavailable'),
+    });
+    expect(manual.active).toBe(false);
+    expect(backend.scheduled).toEqual([]);
+    expect(backend.stopAllCalls).toBeGreaterThanOrEqual(1);
+    expect(backend.closeCalls).toBeGreaterThanOrEqual(1);
+  });
+
+  it('T4R2: handles clock failure during a running wake without throwing from the scheduler callback', async () => {
+    const clock: Clock = { value: 0 };
+    const backend = new FakeBackend(clock);
+    const manual = createManualScheduler();
+    const engine = createTransportEngine({
+      createBackend: () => backend,
+      scheduler: manual.scheduler,
+      lookaheadMs: 250,
+      wakeIntervalMs: 50,
+      startupHeadroomMs: 100,
+      getDocument: () => fixtureDocument(),
+    });
+
+    await engine.play();
+    backend.nowMs = () => {
+      throw new Error('clock lost');
+    };
+    expect(() => manual.tick()).not.toThrow();
+    expect(engine.getSnapshot()).toMatchObject({
+      state: 'stopped',
+      error: expect.stringContaining('clock lost'),
+    });
+    expect(manual.active).toBe(false);
+    expect(backend.stopAllCalls).toBeGreaterThanOrEqual(1);
+  });
 });
