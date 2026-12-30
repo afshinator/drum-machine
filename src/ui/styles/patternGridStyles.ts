@@ -46,4 +46,14 @@ export const patternGridStyles = StyleSheet.create({
     fontSize: tokens.typography.bodySize,
     fontWeight: tokens.typography.bodyWeight,
   },
+  statusLabel: {
+    color: tokens.color.mutedText,
+    fontSize: tokens.typography.bodySize,
+    fontWeight: tokens.typography.bodyWeight,
+  },
+  errorLabel: {
+    color: tokens.color.errorText,
+    fontSize: tokens.typography.bodySize,
+    fontWeight: tokens.typography.bodyWeight,
+  },
 });

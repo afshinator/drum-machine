@@ -8,6 +8,7 @@ export const tokens = {
     cellBorder: '#3a3a3a',
     control: '#2b2b2b',
     controlText: '#f5f5f5',
+    errorText: '#ff6b6b',
   },
   typography: {
     titleSize: 32,

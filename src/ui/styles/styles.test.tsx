@@ -27,5 +27,11 @@ describe('shared styles', () => {
     });
     expect(activeCell).toMatchObject({ backgroundColor: tokens.color.cellActive });
     expect(control).toMatchObject({ backgroundColor: tokens.color.control });
+    expect(StyleSheet.flatten(patternGridStyles.statusLabel)).toMatchObject({
+      color: tokens.color.mutedText,
+    });
+    expect(StyleSheet.flatten(patternGridStyles.errorLabel)).toMatchObject({
+      color: tokens.color.errorText,
+    });
   });
 });

@@ -8,6 +8,7 @@ const config: ExpoConfig = {
   slug: 'drum-machine',
   version: '0.1.0',
   userInterfaceStyle: 'light',
+  plugins: ['expo-sqlite'],
   web: { bundler: 'metro', output: 'single' },
   ...(basePath === '/' ? {} : { experiments: { baseUrl: basePath } }),
 };
