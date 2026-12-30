@@ -46,6 +46,14 @@ function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
+/**
+ * P2 committed-horizon policy: each wake plans only newly covered time after the
+ * monotonic frontier. Committed coverage is time coverage only; this P2 slice
+ * never cancels or re-plans scheduling passes, so an edit inside committed
+ * coverage takes effect at its next occurrence outside the frontier. Later V1
+ * earliest-safe-edit semantics (D37/D58) remain required and are not narrowed by
+ * this P2 limitation.
+ */
 export function createTransportEngine(config: TransportEngineConfig): TransportEngine {
   const {
     createBackend,
