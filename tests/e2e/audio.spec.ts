@@ -21,33 +21,35 @@ async function installAudioInstrumentation(page: Page): Promise<void> {
   await page.addInitScript(() => {
     const state = { sources: [] as AudioSourceRecord[] };
     (window as unknown as { __audioState: AudioInstrumentation }).__audioState = state;
-    const originalCreateBufferSource = window.AudioContext.prototype.createBufferSource;
     let nextId = 1;
-    window.AudioContext.prototype.createBufferSource = function patchedCreateBufferSource(
-      this: AudioContext,
-    ): AudioBufferSourceNode {
-      const source = originalCreateBufferSource.call(this);
+    const records = new WeakMap<AudioBufferSourceNode, AudioSourceRecord>();
+    const originalStart = AudioBufferSourceNode.prototype.start;
+    const originalStop = AudioBufferSourceNode.prototype.stop;
+    AudioBufferSourceNode.prototype.start = function patchedStart(
+      this: AudioBufferSourceNode,
+      when?: number,
+      offset?: number,
+      duration?: number,
+    ): void {
       const record: AudioSourceRecord = {
         id: nextId,
-        when: null,
-        calledAt: null,
+        when: typeof when === 'number' ? when : 0,
+        calledAt: this.context.currentTime,
         stopped: false,
       };
       nextId += 1;
       state.sources.push(record);
-      const originalStart = source.start.bind(source);
-      const originalStop = source.stop.bind(source);
-      source.start = (when?: number, offset?: number, duration?: number): void => {
-        record.when = typeof when === 'number' ? when : 0;
-        record.calledAt = this.currentTime;
-        originalStart(when, offset, duration);
-      };
-      source.stop = (when?: number): void => {
-        record.stopped = true;
-        originalStop(when);
-      };
-      return source;
-    } as AudioContext['createBufferSource'];
+      records.set(this, record);
+      originalStart.call(this, when, offset, duration);
+    };
+    AudioBufferSourceNode.prototype.stop = function patchedStop(
+      this: AudioBufferSourceNode,
+      when?: number,
+    ): void {
+      const record = records.get(this);
+      if (record) record.stopped = true;
+      originalStop.call(this, when);
+    };
   });
 }
 
