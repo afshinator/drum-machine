@@ -35,16 +35,37 @@ function applyOk(state: EditorState, command: HitToggleCommand): EditorState {
   return result.state;
 }
 
+function snapshotState(state: EditorState): {
+  document: MusicalDocument;
+  undoStack: readonly MusicalDocument[];
+  redoStack: readonly MusicalDocument[];
+} {
+  return JSON.parse(
+    JSON.stringify({
+      document: state.document,
+      undoStack: state.undoStack,
+      redoStack: state.redoStack,
+    }),
+  ) as {
+    document: MusicalDocument;
+    undoStack: readonly MusicalDocument[];
+    redoStack: readonly MusicalDocument[];
+  };
+}
+
 function assertInvalidEditPreservesState(
   before: EditorState,
   run: (state: EditorState) => EditResult,
-): void {
+): Extract<EditResult, { ok: false }> {
+  const snapshot = snapshotState(before);
   const result = run(before);
   expect(result.ok).toBe(false);
-  if (result.ok) return;
-  expect(result.state.document).toEqual(before.document);
-  expect(result.state.undoStack).toEqual(before.undoStack);
-  expect(result.state.redoStack).toEqual(before.redoStack);
+  if (result.ok) throw new Error('expected invalid command result');
+  expect(result.state.document).toEqual(snapshot.document);
+  expect(result.state.undoStack).toEqual(snapshot.undoStack);
+  expect(result.state.redoStack).toEqual(snapshot.redoStack);
+  expect(snapshotState(before)).toEqual(snapshot);
+  return result;
 }
 
 describe('hit toggle editor', () => {
@@ -172,12 +193,10 @@ describe('hit toggle editor', () => {
       trackId: 'kick',
       position: { numerator: 1, denominator: 0 },
     } satisfies HitToggleCommand;
-    const invalidRational = applyCommand(before, zeroDenominator);
-    expect(invalidRational.ok).toBe(false);
-    if (!invalidRational.ok) {
-      expect(invalidRational.error).toMatch(/denominator must be positive/);
-      expect(invalidRational.state).toEqual(before);
-    }
+    const invalidRational = assertInvalidEditPreservesState(before, (state) =>
+      applyCommand(state, zeroDenominator),
+    );
+    expect(invalidRational.error).toMatch(/denominator must be positive/);
   });
 
   it('refuses to advance a document revision beyond the safe integer limit without changing state', () => {
@@ -214,6 +233,16 @@ describe('hit toggle editor', () => {
         document: { ...state.document, revision: state.document.revision + 1 } as MusicalDocument,
       },
     });
+    expect(() => assertInvalidEditPreservesState(before, faultyApply)).toThrow();
+  });
+
+  it('deliberate fault: the unchanged-state invariant detects an in-place mutation of the pre-command document', () => {
+    const before = createEditorState();
+    const faultyApply = (state: EditorState): EditResult => {
+      const mutableDocument = state.document as { revision: number };
+      mutableDocument.revision += 1;
+      return { ok: false, error: 'simulated fault: in-place mutation', state };
+    };
     expect(() => assertInvalidEditPreservesState(before, faultyApply)).toThrow();
   });
 });

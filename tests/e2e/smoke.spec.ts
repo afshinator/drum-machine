@@ -25,6 +25,11 @@ test('renders the pattern grid and loads its assets', async ({ page }) => {
   await expect(kickBeat1).not.toBeChecked();
   await kickBeat1.click();
   await expect(kickBeat1).toBeChecked();
+  await expect(kickBeat1).toBeVisible();
+  await kickBeat1.click();
+  await expect(kickBeat1).not.toBeChecked();
+  await kickBeat1.click();
+  await expect(kickBeat1).toBeChecked();
   await page.getByRole('button', { name: 'Undo' }).click();
   await expect(kickBeat1).not.toBeChecked();
 

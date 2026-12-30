@@ -1,11 +1,5 @@
 import { type MusicalDocument, TRACK_ROSTER, type TrackId } from '../music/document';
-import {
-  compareRationals,
-  divideRationals,
-  makeRational,
-  type Rational,
-  rationalEquals,
-} from '../music/rational';
+import { compareRationals, makeRational, type Rational, rationalEquals } from '../music/rational';
 
 export type ProjectedBeat = {
   readonly index: number;
@@ -41,7 +35,7 @@ export type GridProjection = {
 
 export type PlayheadProjection = {
   readonly beat: Rational;
-  readonly barFraction: Rational;
+  readonly barProgress: number;
 };
 
 function buildBeats(lengthBeats: Rational): ProjectedBeat[] {
@@ -87,8 +81,11 @@ export function projectPlayhead(
   document: MusicalDocument,
 ): PlayheadProjection {
   const beat = makeRational(playheadBeat.numerator, playheadBeat.denominator);
+  // Cross-products are bounded by MAX_RATIONAL_TERM^2 and stay exact; the ratio is projected geometry.
+  const numerator = beat.numerator * document.lengthBeats.denominator;
+  const denominator = beat.denominator * document.lengthBeats.numerator;
   return {
     beat,
-    barFraction: divideRationals(beat, document.lengthBeats),
+    barProgress: numerator / denominator,
   };
 }

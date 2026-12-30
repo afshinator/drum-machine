@@ -94,12 +94,3 @@ export function addRationals(a: Rational, b: Rational): Rational {
   const denominator = a.denominator * b.denominator;
   return normalize(numerator, denominator);
 }
-
-export function divideRationals(a: Rational, b: Rational): Rational {
-  if (b.numerator === 0) {
-    throw new RangeError('cannot divide by a zero rational');
-  }
-  const numerator = a.numerator * b.denominator;
-  const denominator = a.denominator * b.numerator;
-  return normalize(numerator, denominator);
-}

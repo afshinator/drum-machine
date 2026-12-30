@@ -21,7 +21,7 @@ describe('PatternGrid', () => {
     expect(redo.props.accessibilityState?.disabled).toBe(true);
   });
 
-  it('toggles a hit on tap, reflects the projection and style token, and toggles it off', async () => {
+  it('keeps base cell dimensions while active, reflects the projection and style token, and toggles off on a second tap', async () => {
     const { getByTestId } = await render(<PatternGrid />);
     const kickBeat1 = getByTestId('cell-kick-0');
 
@@ -30,9 +30,15 @@ describe('PatternGrid', () => {
 
     await fireEvent.press(kickBeat1);
     expect(cellChecked(getByTestId('cell-kick-0'))).toBe(true);
-    expect(StyleSheet.flatten(getByTestId('cell-kick-0').props.style).backgroundColor).toBe(
-      tokens.color.cellActive,
-    );
+    const activeStyle = StyleSheet.flatten(getByTestId('cell-kick-0').props.style);
+    expect(activeStyle).toMatchObject({
+      width: tokens.sizing.cellSize,
+      height: tokens.sizing.cellSize,
+      borderRadius: tokens.sizing.cellRadius,
+      borderWidth: tokens.sizing.cellBorderWidth,
+      borderColor: tokens.color.cellActive,
+      backgroundColor: tokens.color.cellActive,
+    });
     // Projection only lights the toggled cell.
     expect(cellChecked(getByTestId('cell-kick-1'))).toBe(false);
     expect(cellChecked(getByTestId('cell-snare-0'))).toBe(false);

@@ -52,7 +52,11 @@ export function PatternGrid() {
                 aria-checked={cell.active}
                 testID={`cell-${track.trackId}-${cell.beatIndex}`}
                 onPress={() => toggleHit(track.trackId, cell.position)}
-                style={cell.active ? patternGridStyles.cellActive : patternGridStyles.cell}
+                style={
+                  cell.active
+                    ? [patternGridStyles.cell, patternGridStyles.cellActive]
+                    : patternGridStyles.cell
+                }
               />
             ))}
           </View>

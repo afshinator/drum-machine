@@ -1,5 +1,5 @@
 import { type MusicalDocument, parseDocument } from '../music/document';
-import { makeRational } from '../music/rational';
+import { MAX_RATIONAL_TERM, makeRational } from '../music/rational';
 import { projectGrid, projectPlayhead } from './projection';
 
 const fixtureRaw = {
@@ -83,16 +83,30 @@ describe('geometry-independent grid projection', () => {
     const document = fixtureDocument();
     const snapshot = JSON.parse(JSON.stringify(document));
 
-    // 3/2 beats over a 4-beat bar = 3/8 of the bar.
+    // Hand-derived: 3/2 beats over a 4-beat bar = 3/8 = 0.375.
     expect(projectPlayhead(makeRational(3, 2), document)).toEqual({
       beat: { numerator: 3, denominator: 2 },
-      barFraction: { numerator: 3, denominator: 8 },
+      barProgress: 0.375,
     });
-    // Beat 2 over 4 beats = 1/2 of the bar.
-    expect(projectPlayhead(makeRational(2, 1), document).barFraction).toEqual({
-      numerator: 1,
-      denominator: 2,
+    // Beat 2 over 4 beats = 1/2 = 0.5; beat 0 = 0.
+    expect(projectPlayhead(makeRational(2, 1), document).barProgress).toBe(0.5);
+    expect(projectPlayhead(makeRational(0, 1), document).barProgress).toBe(0);
+    expect(document.revision).toBe(3);
+    expect(document).toEqual(snapshot);
+  });
+
+  it('projects a valid in-bar boundary rational playhead without throwing and keeps the exact beat', () => {
+    const document = fixtureDocument();
+    const snapshot = JSON.parse(JSON.stringify(document));
+    const boundaryBeat = makeRational(MAX_RATIONAL_TERM - 1, MAX_RATIONAL_TERM);
+
+    // Hand-derived: (B-1)/B beats over a 4-beat bar = (B-1)/(4B).
+    const projection = projectPlayhead(boundaryBeat, document);
+    expect(projection.beat).toEqual({
+      numerator: MAX_RATIONAL_TERM - 1,
+      denominator: MAX_RATIONAL_TERM,
     });
+    expect(projection.barProgress).toBe((MAX_RATIONAL_TERM - 1) / (4 * MAX_RATIONAL_TERM));
     expect(document.revision).toBe(3);
     expect(document).toEqual(snapshot);
   });

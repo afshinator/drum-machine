@@ -1,7 +1,6 @@
 import {
   addRationals,
   compareRationals,
-  divideRationals,
   MAX_RATIONAL_TERM,
   makeRational,
   rationalEquals,
@@ -22,7 +21,7 @@ describe('exact rationals', () => {
     expect(compareRationals(makeRational(5, 5), makeRational(1, 1))).toBe(0);
   });
 
-  it('adds and divides exact rationals (1/3 + 2/3 = 1)', () => {
+  it('adds exact rationals (1/3 + 2/3 = 1)', () => {
     expect(addRationals(makeRational(1, 3), makeRational(2, 3))).toEqual({
       numerator: 1,
       denominator: 1,
@@ -30,11 +29,6 @@ describe('exact rationals', () => {
     expect(addRationals(makeRational(1, 6), makeRational(1, 3))).toEqual({
       numerator: 1,
       denominator: 2,
-    });
-    // 3/2 beats over a 4-beat bar = 3/8 of the bar.
-    expect(divideRationals(makeRational(3, 2), makeRational(4, 1))).toEqual({
-      numerator: 3,
-      denominator: 8,
     });
   });
 
@@ -68,11 +62,5 @@ describe('exact rationals', () => {
         makeRational(MAX_RATIONAL_TERM - 1, MAX_RATIONAL_TERM),
       ),
     ).toThrow(/exact bound/);
-  });
-
-  it('rejects division by zero', () => {
-    expect(() => divideRationals(makeRational(1, 1), makeRational(0, 1))).toThrow(
-      /cannot divide by a zero rational/,
-    );
   });
 });
