@@ -5,6 +5,24 @@ export const patternGridStyles = StyleSheet.create({
   grid: {
     gap: tokens.spacing.gap,
   },
+  playfield: {
+    alignSelf: 'stretch',
+    gap: tokens.spacing.gap,
+  },
+  playheadTrack: {
+    alignSelf: 'stretch',
+    height: tokens.sizing.playheadHeight,
+    borderRadius: tokens.sizing.playheadRadius,
+    backgroundColor: tokens.color.playheadTrack,
+    overflow: 'hidden',
+  },
+  playheadMarker: {
+    position: 'absolute',
+    top: 0,
+    bottom: 0,
+    width: tokens.sizing.playheadWidth,
+    backgroundColor: tokens.color.playheadMarker,
+  },
   trackRow: {
     flexDirection: 'row',
     alignItems: 'center',

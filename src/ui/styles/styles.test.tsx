@@ -33,5 +33,13 @@ describe('shared styles', () => {
     expect(StyleSheet.flatten(patternGridStyles.errorLabel)).toMatchObject({
       color: tokens.color.errorText,
     });
+    expect(StyleSheet.flatten(patternGridStyles.playheadTrack)).toMatchObject({
+      height: tokens.sizing.playheadHeight,
+      backgroundColor: tokens.color.playheadTrack,
+    });
+    expect(StyleSheet.flatten(patternGridStyles.playheadMarker)).toMatchObject({
+      width: tokens.sizing.playheadWidth,
+      backgroundColor: tokens.color.playheadMarker,
+    });
   });
 });

@@ -1,6 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
 import { Pressable, Text, View } from 'react-native';
-import type { TrackId } from '../music/document';
+import type { TransportSnapshot } from '../audio/audioBackend';
+import { createPlatformTransportEngine } from '../audio/platformTransportEngine';
+import type { TransportEngine } from '../audio/transportEngine';
+import type { MusicalDocument, TrackId } from '../music/document';
 import {
   applyCommand,
   canRedo,
@@ -14,6 +17,8 @@ import type { Rational } from '../music/rational';
 import { projectGrid } from '../presentation/projection';
 import { loadProject, saveProject } from '../storage/projectPersistence';
 import type { ProjectStoragePort } from '../storage/projectStoragePort';
+import { PatternGridSurface } from './PatternGridSurface';
+import { Playhead } from './Playhead';
 import { appStyles, patternGridStyles } from './styles';
 
 type PersistenceStatus =
@@ -25,6 +30,7 @@ type PersistenceStatus =
 
 type PatternGridProps = {
   readonly storage: ProjectStoragePort;
+  readonly createTransportEngine?: (getDocument: () => MusicalDocument) => TransportEngine;
 };
 
 function formatLength(beats: Rational): string {
@@ -32,14 +38,34 @@ function formatLength(beats: Rational): string {
   return `${beats.numerator}/${beats.denominator} beats`;
 }
 
-export function PatternGrid({ storage }: PatternGridProps) {
+export function PatternGrid({
+  storage,
+  createTransportEngine = createPlatformTransportEngine,
+}: PatternGridProps) {
   const [editor, setEditor] = useState<EditorState>(() => createEditorState());
+  const documentRef = useRef<MusicalDocument>(editor.document);
+  documentRef.current = editor.document;
+  const [transport] = useState<TransportEngine>(() =>
+    createTransportEngine(() => documentRef.current),
+  );
+  const [transportSnapshot, setTransportSnapshot] = useState<TransportSnapshot>(() =>
+    transport.getSnapshot(),
+  );
   const [loadSettled, setLoadSettled] = useState(false);
   const [loadFailed, setLoadFailed] = useState(false);
   const [replaceConfirmationOpen, setReplaceConfirmationOpen] = useState(false);
   const [saving, setSaving] = useState(false);
   const savingRef = useRef(false);
   const [status, setStatus] = useState<PersistenceStatus>({ kind: 'loading' });
+
+  useEffect(() => {
+    const unsubscribe = transport.subscribeTransport(setTransportSnapshot);
+    setTransportSnapshot(transport.getSnapshot());
+    return () => {
+      unsubscribe();
+      transport.dispose();
+    };
+  }, [transport]);
 
   useEffect(() => {
     let cancelled = false;
@@ -67,6 +93,20 @@ export function PatternGrid({ storage }: PatternGridProps) {
   const redoAvailable = !interactionBlocked && canRedo(editor);
   const saveAvailable = !interactionBlocked && !loadFailed;
   const recoverAvailable = loadSettled && !saving && loadFailed;
+  const transportControlsEnabled = loadSettled;
+  const playAvailable = transportControlsEnabled && transportSnapshot.state === 'stopped';
+  const pauseAvailable = transportControlsEnabled && transportSnapshot.state === 'playing';
+  const resumeAvailable = transportControlsEnabled && transportSnapshot.state === 'paused';
+  const stopAvailable = transportControlsEnabled && transportSnapshot.state !== 'stopped';
+  const transportStatusText = transportSnapshot.error
+    ? `Audio error: ${transportSnapshot.error}`
+    : transportSnapshot.state === 'starting'
+      ? 'Starting audio...'
+      : transportSnapshot.state === 'playing'
+        ? 'Playing'
+        : transportSnapshot.state === 'paused'
+          ? 'Paused'
+          : 'Stopped';
 
   const toggleHit = (trackId: TrackId, position: Rational) => {
     if (!loadSettled || savingRef.current) return;
@@ -125,31 +165,84 @@ export function PatternGrid({ storage }: PatternGridProps) {
       <Text style={appStyles.subtitle}>
         {`${grid.meter.beatsPerBar}/${grid.meter.beatUnit} · ${grid.tempoBpm} BPM · ${formatLength(grid.lengthBeats)}`}
       </Text>
-      <View style={patternGridStyles.grid} testID="pattern-grid">
-        {grid.tracks.map((track) => (
-          <View key={track.trackId} style={patternGridStyles.trackRow}>
-            <Text style={patternGridStyles.trackLabel}>{track.name}</Text>
-            {track.cells.map((cell) => (
-              <Pressable
-                key={cell.beatIndex}
-                accessibilityRole="checkbox"
-                accessibilityLabel={`${track.name} beat ${cell.beatIndex + 1}`}
-                accessibilityState={{ disabled: interactionBlocked }}
-                aria-checked={cell.active}
-                aria-disabled={interactionBlocked}
-                disabled={interactionBlocked}
-                testID={`cell-${track.trackId}-${cell.beatIndex}`}
-                onPress={() => toggleHit(track.trackId, cell.position)}
-                style={
-                  cell.active
-                    ? [patternGridStyles.cell, patternGridStyles.cellActive]
-                    : patternGridStyles.cell
-                }
-              />
-            ))}
-          </View>
-        ))}
+      <View style={patternGridStyles.playfield}>
+        <PatternGridSurface projection={grid} disabled={interactionBlocked} onToggle={toggleHit} />
+        <Playhead transport={transport} document={editor.document} />
       </View>
+      <View style={patternGridStyles.controlsRow}>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="Play"
+          accessibilityState={{ disabled: !playAvailable }}
+          disabled={!playAvailable}
+          testID="play-button"
+          onPress={() => {
+            void transport.play();
+          }}
+          style={
+            playAvailable
+              ? patternGridStyles.control
+              : [patternGridStyles.control, patternGridStyles.controlDisabled]
+          }
+        >
+          <Text style={patternGridStyles.controlLabel}>Play</Text>
+        </Pressable>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="Pause"
+          accessibilityState={{ disabled: !pauseAvailable }}
+          disabled={!pauseAvailable}
+          testID="pause-button"
+          onPress={() => transport.pause()}
+          style={
+            pauseAvailable
+              ? patternGridStyles.control
+              : [patternGridStyles.control, patternGridStyles.controlDisabled]
+          }
+        >
+          <Text style={patternGridStyles.controlLabel}>Pause</Text>
+        </Pressable>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="Resume"
+          accessibilityState={{ disabled: !resumeAvailable }}
+          disabled={!resumeAvailable}
+          testID="resume-button"
+          onPress={() => {
+            void transport.resume();
+          }}
+          style={
+            resumeAvailable
+              ? patternGridStyles.control
+              : [patternGridStyles.control, patternGridStyles.controlDisabled]
+          }
+        >
+          <Text style={patternGridStyles.controlLabel}>Resume</Text>
+        </Pressable>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="Stop"
+          accessibilityState={{ disabled: !stopAvailable }}
+          disabled={!stopAvailable}
+          testID="stop-button"
+          onPress={() => transport.stop()}
+          style={
+            stopAvailable
+              ? patternGridStyles.control
+              : [patternGridStyles.control, patternGridStyles.controlDisabled]
+          }
+        >
+          <Text style={patternGridStyles.controlLabel}>Stop</Text>
+        </Pressable>
+      </View>
+      <Text
+        testID="transport-status"
+        style={
+          transportSnapshot.error ? patternGridStyles.errorLabel : patternGridStyles.statusLabel
+        }
+      >
+        {transportStatusText}
+      </Text>
       <View style={patternGridStyles.controlsRow}>
         <Pressable
           accessibilityRole="button"

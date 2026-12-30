@@ -1,6 +1,6 @@
 import { type MusicalDocument, parseDocument } from '../music/document';
 import { MAX_RATIONAL_TERM, makeRational } from '../music/rational';
-import { projectGrid, projectPlayhead } from './projection';
+import { playheadBeatFromPositionMs, projectGrid, projectPlayhead } from './projection';
 
 const fixtureRaw = {
   version: 1,
@@ -109,5 +109,19 @@ describe('geometry-independent grid projection', () => {
     expect(projection.barProgress).toBe((MAX_RATIONAL_TERM - 1) / (4 * MAX_RATIONAL_TERM));
     expect(document.revision).toBe(3);
     expect(document).toEqual(snapshot);
+  });
+
+  it('wraps engine clock milliseconds into bounded exact playhead beats', () => {
+    const document = fixtureDocument();
+    expect(playheadBeatFromPositionMs(0, document)).toEqual({ numerator: 0, denominator: 1 });
+    expect(playheadBeatFromPositionMs(500, document)).toEqual({ numerator: 1, denominator: 1 });
+    expect(playheadBeatFromPositionMs(2100, document)).toEqual({ numerator: 1, denominator: 5 });
+    expect(projectPlayhead(playheadBeatFromPositionMs(500, document), document).barProgress).toBe(
+      0.25,
+    );
+    expect(projectPlayhead(playheadBeatFromPositionMs(1000, document), document).barProgress).toBe(
+      0.5,
+    );
+    expect(document.revision).toBe(3);
   });
 });

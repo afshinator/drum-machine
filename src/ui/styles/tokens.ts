@@ -9,6 +9,8 @@ export const tokens = {
     control: '#2b2b2b',
     controlText: '#f5f5f5',
     errorText: '#ff6b6b',
+    playheadTrack: '#333333',
+    playheadMarker: '#f5f5f5',
   },
   typography: {
     titleSize: 32,
@@ -28,6 +30,9 @@ export const tokens = {
     controlRadius: 8,
     controlPaddingHorizontal: 16,
     controlPaddingVertical: 8,
+    playheadHeight: 8,
+    playheadWidth: 4,
+    playheadRadius: 4,
   },
   opacity: {
     disabled: 0.4,

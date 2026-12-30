@@ -38,6 +38,8 @@ export type PlayheadProjection = {
   readonly barProgress: number;
 };
 
+const PLAYHEAD_BEAT_SCALE = 1_000_000;
+
 function buildBeats(lengthBeats: Rational): ProjectedBeat[] {
   const beats: ProjectedBeat[] = [];
   for (let index = 0; ; index += 1) {
@@ -74,6 +76,18 @@ export function projectGrid(document: MusicalDocument): GridProjection {
     tracks,
     offGridHits,
   };
+}
+
+export function playheadBeatFromPositionMs(
+  positionMs: number,
+  document: MusicalDocument,
+): Rational {
+  if (!Number.isFinite(positionMs) || positionMs <= 0) return makeRational(0, 1);
+  const beatMs = 60_000 / document.tempo.bpm;
+  const loopMs = (document.lengthBeats.numerator * beatMs) / document.lengthBeats.denominator;
+  const wrappedMs = loopMs > 0 ? positionMs % loopMs : 0;
+  const beat = wrappedMs / beatMs;
+  return makeRational(Math.round(beat * PLAYHEAD_BEAT_SCALE), PLAYHEAD_BEAT_SCALE);
 }
 
 export function projectPlayhead(
