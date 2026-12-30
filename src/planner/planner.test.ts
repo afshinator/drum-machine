@@ -239,6 +239,51 @@ describe('deterministic nominal event planner', () => {
     );
   });
 
+  it('orders close exact positions by musical position before simultaneous tie-breaking', () => {
+    // B = 67108863; 22369621/B = 1/3 and 22369622/B = 1/3 + 1/B.
+    const document = parseFixture([
+      { trackId: 'snare', position: { numerator: 22369621, denominator: 67108863 } },
+      { trackId: 'kick', position: { numerator: 22369622, denominator: 67108863 } },
+    ]);
+    const cycle = 500_000_000;
+    const startMs = cycle * 2000;
+    const events = planEvents(document, { startMs, endMs: startMs + 500 });
+
+    expect(events.map((event) => event.occurrenceId)).toEqual([
+      `snare:1/3@cycle${cycle}`,
+      `kick:22369622/67108863@cycle${cycle}`,
+    ]);
+    expect(events[0]?.onsetMs).toBe(events[1]?.onsetMs);
+    expect(events[0]?.position).toEqual({ numerator: 1, denominator: 3 });
+    expect(events[1]?.position).toEqual({ numerator: 22369622, denominator: 67108863 });
+  });
+
+  it('compares range boundaries against exact onset fractions instead of rounded onsetMs', () => {
+    // 500/7 rounds up in IEEE-754 (71.42857142857143 > exact 500/7), so exact onset 500/7 is
+    // inside [0, 500/7) and outside [500/7, 1000).
+    const seventhBeat = parseFixture([
+      { trackId: 'snare', position: { numerator: 1, denominator: 7 } },
+    ]);
+    const boundaryMs = 500 / 7;
+    expect(
+      planEvents(seventhBeat, { startMs: 0, endMs: boundaryMs }).map((event) => event.occurrenceId),
+    ).toEqual(['snare:1/7@cycle0']);
+    expect(planEvents(seventhBeat, { startMs: boundaryMs, endMs: 1000 })).toEqual([]);
+
+    // At cycle 500_000_000 the exact onset is start + 1000 - 500/10000001, below end,
+    // while the numeric onsetMs rounds to end.
+    const cycle = 500_000_000;
+    const startMs = cycle * 2000;
+    const nearEnd = parseFixture([
+      { trackId: 'kick', position: { numerator: 20000001, denominator: 10000001 } },
+    ]);
+    const events = planEvents(nearEnd, { startMs, endMs: startMs + 1000 });
+    expect(events.map((event) => event.occurrenceId)).toEqual([
+      `kick:20000001/10000001@cycle${cycle}`,
+    ]);
+    expect(Math.abs((events[0]?.onsetMs ?? 0) - (startMs + 1000))).toBeLessThan(0.001);
+  });
+
   it('deliberate fault: dropping loop-wrap events trips the golden planner invariant', () => {
     const faultyPlanner: Planner = (document, range) =>
       planEvents(document, range).filter((event) => event.cycle === 0);
