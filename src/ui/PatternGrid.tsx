@@ -20,7 +20,7 @@ type PersistenceStatus =
   | { readonly kind: 'loading' }
   | { readonly kind: 'idle' }
   | { readonly kind: 'saving' }
-  | { readonly kind: 'saved' }
+  | { readonly kind: 'saved'; readonly revision: number }
   | { readonly kind: 'error'; readonly message: string };
 
 type PatternGridProps = {
@@ -35,6 +35,7 @@ function formatLength(beats: Rational): string {
 export function PatternGrid({ storage }: PatternGridProps) {
   const [editor, setEditor] = useState<EditorState>(() => createEditorState());
   const [loadSettled, setLoadSettled] = useState(false);
+  const [loadFailed, setLoadFailed] = useState(false);
   const [saving, setSaving] = useState(false);
   const savingRef = useRef(false);
   const [status, setStatus] = useState<PersistenceStatus>({ kind: 'loading' });
@@ -45,8 +46,10 @@ export function PatternGrid({ storage }: PatternGridProps) {
       if (cancelled) return;
       if (result.ok) {
         if (result.document) setEditor(createEditorState(result.document));
+        setLoadFailed(false);
         setStatus({ kind: 'idle' });
       } else {
+        setLoadFailed(true);
         setStatus({ kind: 'error', message: `Load failed: ${result.error}` });
       }
       setLoadSettled(true);
@@ -60,7 +63,8 @@ export function PatternGrid({ storage }: PatternGridProps) {
   const interactionBlocked = !loadSettled || saving;
   const undoAvailable = !interactionBlocked && canUndo(editor);
   const redoAvailable = !interactionBlocked && canRedo(editor);
-  const saveAvailable = !interactionBlocked;
+  const saveAvailable = !interactionBlocked && !loadFailed;
+  const recoverAvailable = loadSettled && !saving && loadFailed;
 
   const toggleHit = (trackId: TrackId, position: Rational) => {
     if (!loadSettled || savingRef.current) return;
@@ -80,16 +84,19 @@ export function PatternGrid({ storage }: PatternGridProps) {
     setEditor((current) => redo(current));
   };
 
-  const handleSave = async () => {
+  const runSave = async (allowOverwrite: boolean) => {
     if (!loadSettled || savingRef.current) return;
+    if (loadFailed && !allowOverwrite) return;
     savingRef.current = true;
     setSaving(true);
     setStatus({ kind: 'saving' });
+    const savedRevision = editor.document.revision;
     const result = await saveProject(storage, editor.document);
     savingRef.current = false;
     setSaving(false);
     if (result.ok) {
-      setStatus({ kind: 'saved' });
+      setLoadFailed(false);
+      setStatus({ kind: 'saved', revision: savedRevision });
     } else {
       setStatus({ kind: 'error', message: `Save failed: ${result.error}` });
     }
@@ -101,7 +108,9 @@ export function PatternGrid({ storage }: PatternGridProps) {
       : status.kind === 'saving'
         ? 'Saving...'
         : status.kind === 'saved'
-          ? 'Saved'
+          ? editor.document.revision === status.revision
+            ? 'Saved'
+            : 'Unsaved changes'
           : status.kind === 'error'
             ? status.message
             : '';
@@ -177,7 +186,7 @@ export function PatternGrid({ storage }: PatternGridProps) {
           disabled={!saveAvailable}
           testID="save-button"
           onPress={() => {
-            void handleSave();
+            void runSave(false);
           }}
           style={
             saveAvailable
@@ -187,6 +196,25 @@ export function PatternGrid({ storage }: PatternGridProps) {
         >
           <Text style={patternGridStyles.controlLabel}>Save</Text>
         </Pressable>
+        {loadFailed ? (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Replace saved project"
+            accessibilityState={{ disabled: !recoverAvailable }}
+            disabled={!recoverAvailable}
+            testID="recover-button"
+            onPress={() => {
+              void runSave(true);
+            }}
+            style={
+              recoverAvailable
+                ? patternGridStyles.control
+                : [patternGridStyles.control, patternGridStyles.controlDisabled]
+            }
+          >
+            <Text style={patternGridStyles.controlLabel}>Replace saved project</Text>
+          </Pressable>
+        ) : null}
       </View>
       <Text
         testID="save-status"

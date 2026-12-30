@@ -276,6 +276,71 @@ describe('PatternGrid', () => {
     expect(view.getByTestId('undo-button').props.accessibilityState?.disabled).toBe(false);
   });
 
+  it('transitions save status away from Saved after edits, undo and redo', async () => {
+    const memory = createStorage();
+    const view = await renderGrid(memory.storage);
+
+    await fireEvent.press(view.getByTestId('cell-kick-0'));
+    await fireEvent.press(view.getByTestId('save-button'));
+    await waitFor(() => {
+      expect(view.getByText('Saved')).toBeTruthy();
+    });
+
+    await fireEvent.press(view.getByTestId('cell-kick-1'));
+    expect(view.getByText('Unsaved changes')).toBeTruthy();
+    expect(view.queryByText('Saved')).toBeNull();
+
+    await fireEvent.press(view.getByTestId('save-button'));
+    await waitFor(() => {
+      expect(view.getByText('Saved')).toBeTruthy();
+    });
+
+    await fireEvent.press(view.getByTestId('undo-button'));
+    expect(view.getByText('Unsaved changes')).toBeTruthy();
+    expect(view.queryByText('Saved')).toBeNull();
+
+    await fireEvent.press(view.getByTestId('redo-button'));
+    expect(view.getByText('Unsaved changes')).toBeTruthy();
+    expect(view.queryByText('Saved')).toBeNull();
+
+    await fireEvent.press(view.getByTestId('save-button'));
+    await waitFor(() => {
+      expect(view.getByText('Saved')).toBeTruthy();
+    });
+  });
+
+  it('blocks ordinary Save after a load failure and recovers only by explicit replacement', async () => {
+    const unreadable = '{not valid saved project';
+    const memory = createStorage(unreadable);
+    const view = await render(<PatternGrid storage={memory.storage} />);
+    await waitFor(() => {
+      expect(view.getByText(/Load failed:/)).toBeTruthy();
+    });
+
+    expect(view.getByTestId('save-button').props.accessibilityState?.disabled).toBe(true);
+    await fireEvent.press(view.getByTestId('cell-kick-0'));
+    expect(cellChecked(view.getByTestId('cell-kick-0'))).toBe(true);
+    await fireEvent.press(view.getByTestId('save-button'));
+    expect(memory.value).toBe(unreadable);
+    expect(memory.savedPayloads).toEqual([]);
+
+    await fireEvent.press(view.getByTestId('recover-button'));
+    await waitFor(() => {
+      expect(view.getByText('Saved')).toBeTruthy();
+    });
+    expect(memory.savedPayloads).toHaveLength(1);
+    expect(memory.value).not.toBe(unreadable);
+    expect(JSON.parse(memory.value ?? '{}')).toMatchObject({
+      hits: [{ trackId: 'kick', position: { numerator: 0, denominator: 1 } }],
+    });
+    expect(view.queryByTestId('recover-button')).toBeNull();
+
+    await view.unmount();
+    const reopened = await renderGrid(memory.storage);
+    expect(cellChecked(reopened.getByTestId('cell-kick-0'))).toBe(true);
+    expect(reopened.getByTestId('undo-button').props.accessibilityState?.disabled).toBe(true);
+  });
+
   it('reports a storage load failure and leaves the project editable', async () => {
     const storage: ProjectStoragePort = {
       saveProject: async () => {},
@@ -283,8 +348,11 @@ describe('PatternGrid', () => {
         throw new Error('storage unavailable');
       },
     };
-    const view = await renderGrid(storage);
-    expect(view.getByText('Load failed: storage unavailable')).toBeTruthy();
+    const view = await render(<PatternGrid storage={storage} />);
+    await waitFor(() => {
+      expect(view.getByText('Load failed: storage unavailable')).toBeTruthy();
+    });
+    expect(view.getByTestId('save-button').props.accessibilityState?.disabled).toBe(true);
 
     await fireEvent.press(view.getByTestId('cell-kick-0'));
     expect(cellChecked(view.getByTestId('cell-kick-0'))).toBe(true);

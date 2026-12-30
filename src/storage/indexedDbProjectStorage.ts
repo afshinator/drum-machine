@@ -47,6 +47,30 @@ function openDatabase(databaseName: string, storeName: string): Promise<IDBDatab
   });
 }
 
+function beginWriteTransaction(database: IDBDatabase, storeName: string): IDBTransaction {
+  let transaction: IDBTransaction;
+  try {
+    transaction = database.transaction(storeName, 'readwrite', { durability: 'strict' });
+  } catch (error) {
+    if (error instanceof TypeError) {
+      throw new Error('IndexedDB strict durability is unsupported by this browser');
+    }
+    throw error;
+  }
+  const durability = (transaction as IDBTransaction & { readonly durability?: string }).durability;
+  if (durability !== 'strict') {
+    try {
+      transaction.abort();
+    } catch {
+      // The transaction may already be inactive.
+    }
+    throw new Error(
+      `IndexedDB strict durability is unsupported by this browser (durability: ${String(durability)})`,
+    );
+  }
+  return transaction;
+}
+
 async function writeProject(
   databaseName: string,
   storeName: string,
@@ -58,7 +82,7 @@ async function writeProject(
     await new Promise<void>((resolve, reject) => {
       let transaction: IDBTransaction;
       try {
-        transaction = database.transaction(storeName, 'readwrite');
+        transaction = beginWriteTransaction(database, storeName);
       } catch (error) {
         reject(storageError(error, 'IndexedDB transaction failed'));
         return;
