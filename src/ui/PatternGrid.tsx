@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Pressable, Text, View } from 'react-native';
 import type { TrackId } from '../music/document';
 import {
@@ -19,6 +19,7 @@ import { appStyles, patternGridStyles } from './styles';
 type PersistenceStatus =
   | { readonly kind: 'loading' }
   | { readonly kind: 'idle' }
+  | { readonly kind: 'saving' }
   | { readonly kind: 'saved' }
   | { readonly kind: 'error'; readonly message: string };
 
@@ -35,6 +36,7 @@ export function PatternGrid({ storage }: PatternGridProps) {
   const [editor, setEditor] = useState<EditorState>(() => createEditorState());
   const [loadSettled, setLoadSettled] = useState(false);
   const [saving, setSaving] = useState(false);
+  const savingRef = useRef(false);
   const [status, setStatus] = useState<PersistenceStatus>({ kind: 'loading' });
 
   useEffect(() => {
@@ -55,12 +57,13 @@ export function PatternGrid({ storage }: PatternGridProps) {
   }, [storage]);
 
   const grid = projectGrid(editor.document);
-  const undoAvailable = loadSettled && canUndo(editor);
-  const redoAvailable = loadSettled && canRedo(editor);
-  const saveAvailable = loadSettled && !saving;
+  const interactionBlocked = !loadSettled || saving;
+  const undoAvailable = !interactionBlocked && canUndo(editor);
+  const redoAvailable = !interactionBlocked && canRedo(editor);
+  const saveAvailable = !interactionBlocked;
 
   const toggleHit = (trackId: TrackId, position: Rational) => {
-    if (!loadSettled) return;
+    if (!loadSettled || savingRef.current) return;
     setEditor((current) => {
       const result = applyCommand(current, { type: 'toggleHit', trackId, position });
       return result.ok ? result.state : current;
@@ -68,19 +71,22 @@ export function PatternGrid({ storage }: PatternGridProps) {
   };
 
   const handleUndo = () => {
-    if (!loadSettled) return;
+    if (!loadSettled || savingRef.current) return;
     setEditor((current) => undo(current));
   };
 
   const handleRedo = () => {
-    if (!loadSettled) return;
+    if (!loadSettled || savingRef.current) return;
     setEditor((current) => redo(current));
   };
 
   const handleSave = async () => {
-    if (!saveAvailable) return;
+    if (!loadSettled || savingRef.current) return;
+    savingRef.current = true;
     setSaving(true);
+    setStatus({ kind: 'saving' });
     const result = await saveProject(storage, editor.document);
+    savingRef.current = false;
     setSaving(false);
     if (result.ok) {
       setStatus({ kind: 'saved' });
@@ -92,11 +98,13 @@ export function PatternGrid({ storage }: PatternGridProps) {
   const statusText =
     status.kind === 'loading'
       ? 'Loading saved project...'
-      : status.kind === 'saved'
-        ? 'Saved'
-        : status.kind === 'error'
-          ? status.message
-          : '';
+      : status.kind === 'saving'
+        ? 'Saving...'
+        : status.kind === 'saved'
+          ? 'Saved'
+          : status.kind === 'error'
+            ? status.message
+            : '';
 
   return (
     <View style={appStyles.screen} testID="pattern-grid-screen">
@@ -115,10 +123,10 @@ export function PatternGrid({ storage }: PatternGridProps) {
                 key={cell.beatIndex}
                 accessibilityRole="checkbox"
                 accessibilityLabel={`${track.name} beat ${cell.beatIndex + 1}`}
-                accessibilityState={{ disabled: !loadSettled }}
+                accessibilityState={{ disabled: interactionBlocked }}
                 aria-checked={cell.active}
-                aria-disabled={!loadSettled}
-                disabled={!loadSettled}
+                aria-disabled={interactionBlocked}
+                disabled={interactionBlocked}
                 testID={`cell-${track.trackId}-${cell.beatIndex}`}
                 onPress={() => toggleHit(track.trackId, cell.position)}
                 style={

@@ -201,6 +201,44 @@ describe('PatternGrid', () => {
     expect(reopened.getByTestId('undo-button').props.accessibilityState?.disabled).toBe(true);
   });
 
+  it('blocks editing while a save is pending so Saved always reflects the persisted document', async () => {
+    let resolveSave: () => void = () => {};
+    const savePromise = new Promise<void>((resolve) => {
+      resolveSave = resolve;
+    });
+    let saved: string | null = null;
+    const storage: ProjectStoragePort = {
+      saveProject(serialized) {
+        saved = serialized;
+        return savePromise;
+      },
+      loadProject: async () => null,
+    };
+    const view = await renderGrid(storage);
+
+    await fireEvent.press(view.getByTestId('cell-kick-0'));
+    await fireEvent.press(view.getByTestId('save-button'));
+    expect(view.getByText('Saving...')).toBeTruthy();
+    expect(view.getByTestId('cell-kick-1').props.accessibilityState?.disabled).toBe(true);
+    expect(view.getByTestId('undo-button').props.accessibilityState?.disabled).toBe(true);
+    await fireEvent.press(view.getByTestId('cell-kick-1'));
+    expect(cellChecked(view.getByTestId('cell-kick-1'))).toBe(false);
+    await fireEvent.press(view.getByTestId('undo-button'));
+    expect(cellChecked(view.getByTestId('cell-kick-0'))).toBe(true);
+
+    await act(async () => {
+      resolveSave();
+      await savePromise;
+    });
+    await waitFor(() => {
+      expect(view.getByText('Saved')).toBeTruthy();
+    });
+    const payload = JSON.parse(saved ?? '{}') as { hits: unknown };
+    expect(payload.hits).toEqual([{ trackId: 'kick', position: { numerator: 0, denominator: 1 } }]);
+    await fireEvent.press(view.getByTestId('cell-kick-1'));
+    expect(cellChecked(view.getByTestId('cell-kick-1'))).toBe(true);
+  });
+
   it('blocks editing until the initial load settles so a late load cannot overwrite edits', async () => {
     let resolveLoad: (value: string | null) => void = () => {};
     const loadPromise = new Promise<string | null>((resolve) => {
