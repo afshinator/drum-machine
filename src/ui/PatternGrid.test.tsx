@@ -325,6 +325,10 @@ describe('PatternGrid', () => {
     expect(memory.savedPayloads).toEqual([]);
 
     await fireEvent.press(view.getByTestId('recover-button'));
+    expect(view.getByTestId('confirm-replace-button')).toBeTruthy();
+    expect(memory.savedPayloads).toEqual([]);
+    expect(memory.value).toBe(unreadable);
+    await fireEvent.press(view.getByTestId('confirm-replace-button'));
     await waitFor(() => {
       expect(view.getByText('Saved')).toBeTruthy();
     });
@@ -339,6 +343,26 @@ describe('PatternGrid', () => {
     const reopened = await renderGrid(memory.storage);
     expect(cellChecked(reopened.getByTestId('cell-kick-0'))).toBe(true);
     expect(reopened.getByTestId('undo-button').props.accessibilityState?.disabled).toBe(true);
+  });
+
+  it('preserves existing data when cancelling replacement of an unreadable project', async () => {
+    const unreadable = '{still unreadable saved project';
+    const memory = createStorage(unreadable);
+    const view = await render(<PatternGrid storage={memory.storage} />);
+    await waitFor(() => {
+      expect(view.getByText(/Load failed:/)).toBeTruthy();
+    });
+
+    await fireEvent.press(view.getByTestId('recover-button'));
+    expect(view.getByTestId('replace-confirmation')).toBeTruthy();
+    expect(view.queryByTestId('recover-button')).toBeNull();
+    await fireEvent.press(view.getByTestId('cancel-replace-button'));
+    expect(view.queryByTestId('replace-confirmation')).toBeNull();
+    expect(view.getByTestId('recover-button')).toBeTruthy();
+    expect(view.getByText(/Load failed:/)).toBeTruthy();
+    expect(view.getByTestId('save-button').props.accessibilityState?.disabled).toBe(true);
+    expect(memory.value).toBe(unreadable);
+    expect(memory.savedPayloads).toEqual([]);
   });
 
   it('reports a storage load failure and leaves the project editable', async () => {

@@ -122,7 +122,7 @@ test('reports failure and preserves data when strict IndexedDB durability is uns
   await expect(page.getByRole('checkbox', { name: 'Kick beat 1' })).not.toBeChecked();
 });
 
-test('aborts a staged overwrite transaction, preserves prior data, and allows a later save', async ({
+test('aborts a staged overwrite inside the write success callback, preserves prior data, and allows a later save', async ({
   page,
 }) => {
   await page.goto('./');
@@ -145,7 +145,10 @@ test('aborts a staged overwrite transaction, preserves prior data, and allows a 
     ): IDBRequest<IDBValidKey> {
       const request =
         key === undefined ? originalPut.call(this, value) : originalPut.call(this, value, key);
-      this.transaction.abort();
+      const transaction = this.transaction;
+      request.addEventListener('success', () => {
+        transaction.abort();
+      });
       return request;
     };
   });

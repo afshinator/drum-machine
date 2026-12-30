@@ -36,6 +36,7 @@ export function PatternGrid({ storage }: PatternGridProps) {
   const [editor, setEditor] = useState<EditorState>(() => createEditorState());
   const [loadSettled, setLoadSettled] = useState(false);
   const [loadFailed, setLoadFailed] = useState(false);
+  const [replaceConfirmationOpen, setReplaceConfirmationOpen] = useState(false);
   const [saving, setSaving] = useState(false);
   const savingRef = useRef(false);
   const [status, setStatus] = useState<PersistenceStatus>({ kind: 'loading' });
@@ -47,6 +48,7 @@ export function PatternGrid({ storage }: PatternGridProps) {
       if (result.ok) {
         if (result.document) setEditor(createEditorState(result.document));
         setLoadFailed(false);
+        setReplaceConfirmationOpen(false);
         setStatus({ kind: 'idle' });
       } else {
         setLoadFailed(true);
@@ -196,16 +198,14 @@ export function PatternGrid({ storage }: PatternGridProps) {
         >
           <Text style={patternGridStyles.controlLabel}>Save</Text>
         </Pressable>
-        {loadFailed ? (
+        {loadFailed && !replaceConfirmationOpen ? (
           <Pressable
             accessibilityRole="button"
             accessibilityLabel="Replace saved project"
             accessibilityState={{ disabled: !recoverAvailable }}
             disabled={!recoverAvailable}
             testID="recover-button"
-            onPress={() => {
-              void runSave(true);
-            }}
+            onPress={() => setReplaceConfirmationOpen(true)}
             style={
               recoverAvailable
                 ? patternGridStyles.control
@@ -216,6 +216,48 @@ export function PatternGrid({ storage }: PatternGridProps) {
           </Pressable>
         ) : null}
       </View>
+      {loadFailed && replaceConfirmationOpen ? (
+        <View style={patternGridStyles.grid} testID="replace-confirmation">
+          <Text style={patternGridStyles.errorLabel}>
+            Replace the unreadable saved project? This cannot be undone.
+          </Text>
+          <View style={patternGridStyles.controlsRow}>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Confirm replace"
+              accessibilityState={{ disabled: !recoverAvailable }}
+              disabled={!recoverAvailable}
+              testID="confirm-replace-button"
+              onPress={() => {
+                setReplaceConfirmationOpen(false);
+                void runSave(true);
+              }}
+              style={
+                recoverAvailable
+                  ? patternGridStyles.control
+                  : [patternGridStyles.control, patternGridStyles.controlDisabled]
+              }
+            >
+              <Text style={patternGridStyles.controlLabel}>Confirm replace</Text>
+            </Pressable>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Cancel replace"
+              accessibilityState={{ disabled: saving }}
+              disabled={saving}
+              testID="cancel-replace-button"
+              onPress={() => setReplaceConfirmationOpen(false)}
+              style={
+                saving
+                  ? [patternGridStyles.control, patternGridStyles.controlDisabled]
+                  : patternGridStyles.control
+              }
+            >
+              <Text style={patternGridStyles.controlLabel}>Cancel</Text>
+            </Pressable>
+          </View>
+        </View>
+      ) : null}
       <Text
         testID="save-status"
         style={
