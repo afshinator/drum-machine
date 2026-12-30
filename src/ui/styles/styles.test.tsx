@@ -1,5 +1,5 @@
 import { StyleSheet } from 'react-native';
-import { appStyles, tokens } from './index';
+import { appStyles, patternGridStyles, tokens } from './index';
 
 describe('shared styles', () => {
   it('consume shared tokens at their single definition', () => {
@@ -11,5 +11,21 @@ describe('shared styles', () => {
       color: tokens.color.text,
       fontSize: tokens.typography.titleSize,
     });
+  });
+
+  it('declare pattern grid styles from the shared tokens', () => {
+    const cell = StyleSheet.flatten(patternGridStyles.cell);
+    const activeCell = StyleSheet.flatten(patternGridStyles.cellActive);
+    const control = StyleSheet.flatten(patternGridStyles.control);
+
+    expect(cell).toMatchObject({
+      width: tokens.sizing.cellSize,
+      height: tokens.sizing.cellSize,
+      borderWidth: tokens.sizing.cellBorderWidth,
+      borderColor: tokens.color.cellBorder,
+      backgroundColor: tokens.color.cell,
+    });
+    expect(activeCell).toMatchObject({ backgroundColor: tokens.color.cellActive });
+    expect(control).toMatchObject({ backgroundColor: tokens.color.control });
   });
 });

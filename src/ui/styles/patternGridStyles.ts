@@ -1,0 +1,49 @@
+import { StyleSheet } from 'react-native';
+import { tokens } from './tokens';
+
+export const patternGridStyles = StyleSheet.create({
+  grid: {
+    gap: tokens.spacing.gap,
+  },
+  trackRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: tokens.spacing.gap,
+  },
+  trackLabel: {
+    width: tokens.sizing.trackLabelWidth,
+    color: tokens.color.text,
+    fontSize: tokens.typography.bodySize,
+    fontWeight: tokens.typography.bodyWeight,
+  },
+  cell: {
+    width: tokens.sizing.cellSize,
+    height: tokens.sizing.cellSize,
+    borderRadius: tokens.sizing.cellRadius,
+    borderWidth: tokens.sizing.cellBorderWidth,
+    borderColor: tokens.color.cellBorder,
+    backgroundColor: tokens.color.cell,
+  },
+  cellActive: {
+    borderColor: tokens.color.cellActive,
+    backgroundColor: tokens.color.cellActive,
+  },
+  controlsRow: {
+    flexDirection: 'row',
+    gap: tokens.spacing.gap,
+  },
+  control: {
+    paddingHorizontal: tokens.sizing.controlPaddingHorizontal,
+    paddingVertical: tokens.sizing.controlPaddingVertical,
+    borderRadius: tokens.sizing.controlRadius,
+    backgroundColor: tokens.color.control,
+  },
+  controlDisabled: {
+    opacity: tokens.opacity.disabled,
+  },
+  controlLabel: {
+    color: tokens.color.controlText,
+    fontSize: tokens.typography.bodySize,
+    fontWeight: tokens.typography.bodyWeight,
+  },
+});

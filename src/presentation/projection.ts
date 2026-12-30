@@ -1,0 +1,94 @@
+import { type MusicalDocument, TRACK_ROSTER, type TrackId } from '../music/document';
+import {
+  compareRationals,
+  divideRationals,
+  makeRational,
+  type Rational,
+  rationalEquals,
+} from '../music/rational';
+
+export type ProjectedBeat = {
+  readonly index: number;
+  readonly position: Rational;
+};
+
+export type ProjectedCell = {
+  readonly beatIndex: number;
+  readonly position: Rational;
+  readonly active: boolean;
+};
+
+export type ProjectedTrack = {
+  readonly trackId: TrackId;
+  readonly name: string;
+  readonly cells: readonly ProjectedCell[];
+};
+
+export type ProjectedHit = {
+  readonly trackId: TrackId;
+  readonly position: Rational;
+};
+
+export type GridProjection = {
+  readonly revision: number;
+  readonly tempoBpm: number;
+  readonly meter: { readonly beatsPerBar: number; readonly beatUnit: number };
+  readonly lengthBeats: Rational;
+  readonly beats: readonly ProjectedBeat[];
+  readonly tracks: readonly ProjectedTrack[];
+  readonly offGridHits: readonly ProjectedHit[];
+};
+
+export type PlayheadProjection = {
+  readonly beat: Rational;
+  readonly barFraction: Rational;
+};
+
+function buildBeats(lengthBeats: Rational): ProjectedBeat[] {
+  const beats: ProjectedBeat[] = [];
+  for (let index = 0; ; index += 1) {
+    const position = makeRational(index, 1);
+    if (compareRationals(position, lengthBeats) >= 0) break;
+    beats.push({ index, position });
+  }
+  return beats;
+}
+
+export function projectGrid(document: MusicalDocument): GridProjection {
+  const beats = buildBeats(document.lengthBeats);
+  const tracks = TRACK_ROSTER.map((track) => ({
+    trackId: track.id,
+    name: track.name,
+    cells: beats.map((beat) => ({
+      beatIndex: beat.index,
+      position: beat.position,
+      active: document.hits.some(
+        (hit) => hit.trackId === track.id && rationalEquals(hit.position, beat.position),
+      ),
+    })),
+  }));
+  const offGridHits = document.hits.filter(
+    (hit) => !beats.some((beat) => rationalEquals(hit.position, beat.position)),
+  );
+
+  return {
+    revision: document.revision,
+    tempoBpm: document.tempo.bpm,
+    meter: { beatsPerBar: document.meter.beatsPerBar, beatUnit: document.meter.beatUnit },
+    lengthBeats: document.lengthBeats,
+    beats,
+    tracks,
+    offGridHits,
+  };
+}
+
+export function projectPlayhead(
+  playheadBeat: Rational,
+  document: MusicalDocument,
+): PlayheadProjection {
+  const beat = makeRational(playheadBeat.numerator, playheadBeat.denominator);
+  return {
+    beat,
+    barFraction: divideRationals(beat, document.lengthBeats),
+  };
+}
