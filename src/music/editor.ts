@@ -1,5 +1,6 @@
 import {
   createInitialDocument,
+  MAX_REVISION,
   type MusicalDocument,
   sortHits,
   type TrackId,
@@ -43,6 +44,11 @@ export function canRedo(state: EditorState): boolean {
   return state.redoStack.length > 0;
 }
 
+function advanceRevision(current: number): number | null {
+  if (!Number.isSafeInteger(current) || current >= MAX_REVISION) return null;
+  return current + 1;
+}
+
 export function applyCommand(state: EditorState, command: HitToggleCommand): EditResult {
   const commandType: string = command.type;
   if (commandType !== 'toggleHit') {
@@ -66,6 +72,15 @@ export function applyCommand(state: EditorState, command: HitToggleCommand): Edi
     return { ok: false, error: placementError, state };
   }
 
+  const nextRevision = advanceRevision(state.document.revision);
+  if (nextRevision === null) {
+    return {
+      ok: false,
+      error: `revision ${state.document.revision} cannot advance beyond ${MAX_REVISION}`,
+      state,
+    };
+  }
+
   const existingIndex = state.document.hits.findIndex(
     (hit) => hit.trackId === trackId && rationalEquals(hit.position, position),
   );
@@ -76,7 +91,7 @@ export function applyCommand(state: EditorState, command: HitToggleCommand): Edi
 
   const nextDocument: MusicalDocument = {
     ...state.document,
-    revision: state.document.revision + 1,
+    revision: nextRevision,
     hits: nextHits,
   };
 
@@ -92,9 +107,10 @@ export function applyCommand(state: EditorState, command: HitToggleCommand): Edi
 
 export function undo(state: EditorState): EditorState {
   const previous = state.undoStack[state.undoStack.length - 1];
-  if (!previous) return state;
+  const nextRevision = advanceRevision(state.document.revision);
+  if (!previous || nextRevision === null) return state;
   return {
-    document: { ...previous, revision: state.document.revision + 1 },
+    document: { ...previous, revision: nextRevision },
     undoStack: state.undoStack.slice(0, -1),
     redoStack: [...state.redoStack, state.document],
   };
@@ -102,9 +118,10 @@ export function undo(state: EditorState): EditorState {
 
 export function redo(state: EditorState): EditorState {
   const next = state.redoStack[state.redoStack.length - 1];
-  if (!next) return state;
+  const nextRevision = advanceRevision(state.document.revision);
+  if (!next || nextRevision === null) return state;
   return {
-    document: { ...next, revision: state.document.revision + 1 },
+    document: { ...next, revision: nextRevision },
     undoStack: [...state.undoStack, state.document],
     redoStack: state.redoStack.slice(0, -1),
   };

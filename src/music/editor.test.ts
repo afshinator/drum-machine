@@ -1,4 +1,9 @@
-import { createInitialDocument, type MusicalDocument, type TrackId } from './document';
+import {
+  createInitialDocument,
+  MAX_REVISION,
+  type MusicalDocument,
+  type TrackId,
+} from './document';
 import {
   applyCommand,
   canRedo,
@@ -173,6 +178,30 @@ describe('hit toggle editor', () => {
       expect(invalidRational.error).toMatch(/denominator must be positive/);
       expect(invalidRational.state).toEqual(before);
     }
+  });
+
+  it('refuses to advance a document revision beyond the safe integer limit without changing state', () => {
+    const atLimit: MusicalDocument = { ...createInitialDocument(), revision: MAX_REVISION };
+    const state = createEditorState(atLimit);
+    const result = applyCommand(state, kickFirstBeat);
+    expect(result.ok).toBe(false);
+    if (result.ok) return;
+    expect(result.error).toMatch(
+      /revision 9007199254740991 cannot advance beyond 9007199254740991/,
+    );
+    expect(result.state).toBe(state);
+  });
+
+  it('holds undo and redo unchanged at the revision limit', () => {
+    const base = createInitialDocument();
+    const atLimit: MusicalDocument = {
+      ...base,
+      revision: MAX_REVISION,
+      hits: [{ trackId: 'kick', position: makeRational(0, 1) }],
+    };
+    const state: EditorState = { document: atLimit, undoStack: [base], redoStack: [base] };
+    expect(undo(state)).toBe(state);
+    expect(redo(state)).toBe(state);
   });
 
   it('deliberate fault: the unchanged-state invariant rejects an invalid command that bumps the revision', () => {

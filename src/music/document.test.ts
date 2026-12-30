@@ -169,4 +169,15 @@ describe('musical document boundary', () => {
       /expected number/i,
     );
   });
+
+  it('rejects revisions outside the safe integer range', () => {
+    expectError(
+      { ...validRaw(), revision: Number.MAX_SAFE_INTEGER + 1 },
+      'document.revision',
+      /must be a non-negative integer no greater than 9007199254740991, received 9007199254740992/,
+    );
+    const atLimit = parseDocument({ ...validRaw(), revision: Number.MAX_SAFE_INTEGER });
+    expect(atLimit.ok).toBe(true);
+    if (atLimit.ok) expect(atLimit.document.revision).toBe(Number.MAX_SAFE_INTEGER);
+  });
 });

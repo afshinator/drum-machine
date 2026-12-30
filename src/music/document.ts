@@ -9,6 +9,7 @@ import {
 } from './rational';
 
 export const DOCUMENT_VERSION = 1;
+export const MAX_REVISION = Number.MAX_SAFE_INTEGER;
 export const SUPPORTED_TEMPO_BPM = 120;
 export const SUPPORTED_METER = { beatsPerBar: 4, beatUnit: 4 } as const;
 export const SUPPORTED_LENGTH_BEATS = makeRational(4, 1);
@@ -166,10 +167,10 @@ export function parseDocument(input: unknown): DocumentParseResult {
       message: `unsupported document version ${raw.version}; supported version is ${DOCUMENT_VERSION}`,
     });
   }
-  if (!Number.isInteger(raw.revision) || raw.revision < 0) {
+  if (!Number.isSafeInteger(raw.revision) || raw.revision < 0) {
     errors.push({
       path: 'document.revision',
-      message: `must be a non-negative integer, received ${raw.revision}`,
+      message: `must be a non-negative integer no greater than ${MAX_REVISION}, received ${raw.revision}`,
     });
   }
   if (raw.tempo.bpm !== SUPPORTED_TEMPO_BPM) {
