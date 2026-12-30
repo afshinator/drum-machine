@@ -542,4 +542,56 @@ describe('T4 corrections', () => {
     expect(manual.active).toBe(false);
     expect(backend.stopAllCalls).toBeGreaterThanOrEqual(1);
   });
+
+  it('T4R2: stops safely when scheduleVoice and stopAllVoices both throw during failure cleanup', async () => {
+    const clock: Clock = { value: 0 };
+    const backend = new FakeBackend(clock);
+    backend.scheduleImpl = () => {
+      throw new Error('voice schedule failed');
+    };
+    backend.stopAllVoices = () => {
+      throw new Error('voice stop failed');
+    };
+    const manual = createManualScheduler();
+    const engine = createTransportEngine({
+      createBackend: () => backend,
+      scheduler: manual.scheduler,
+      lookaheadMs: 250,
+      wakeIntervalMs: 50,
+      startupHeadroomMs: 100,
+      getDocument: () => fixtureDocument(),
+    });
+
+    await expect(engine.play()).resolves.toBeUndefined();
+    expect(engine.getSnapshot()).toMatchObject({
+      state: 'stopped',
+      error: expect.stringContaining('voice schedule failed'),
+    });
+    expect(manual.active).toBe(false);
+    expect(backend.closeCalls).toBeGreaterThanOrEqual(1);
+  });
+
+  it('T4R3: stop and dispose do not throw when adapter voice cleanup throws', async () => {
+    const clock: Clock = { value: 0 };
+    const backend = new FakeBackend(clock);
+    const manual = createManualScheduler();
+    const engine = createTransportEngine({
+      createBackend: () => backend,
+      scheduler: manual.scheduler,
+      lookaheadMs: 250,
+      wakeIntervalMs: 50,
+      startupHeadroomMs: 100,
+      getDocument: () => fixtureDocument(),
+    });
+
+    await engine.play();
+    backend.stopAllVoices = () => {
+      throw new Error('voice stop failed');
+    };
+    expect(() => engine.stop()).not.toThrow();
+    expect(engine.getSnapshot()).toMatchObject({ state: 'stopped', error: null });
+    expect(backend.closeCalls).toBeGreaterThanOrEqual(1);
+    expect(() => engine.dispose()).not.toThrow();
+    expect(engine.getSnapshot()).toMatchObject({ state: 'stopped', error: null });
+  });
 });

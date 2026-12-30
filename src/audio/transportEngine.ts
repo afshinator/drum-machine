@@ -137,6 +137,15 @@ export function createTransportEngine(config: TransportEngineConfig): TransportE
     void closeQuietly(target);
   };
 
+  const stopVoicesQuietly = (target: AudioBackend | null): void => {
+    if (!target) return;
+    try {
+      target.stopAllVoices();
+    } catch {
+      // Cleanup failure must not prevent transport state from reaching stopped/paused.
+    }
+  };
+
   const emitLateReport = (report: LateEventReport): void => {
     if (!report.truncated && report.occurrenceIds.length === 0) return;
     if (report.occurrenceIds.length > 0) {
@@ -164,7 +173,7 @@ export function createTransportEngine(config: TransportEngineConfig): TransportE
     stopWakeLoop();
     const owned = activeBackend;
     activeBackend = null;
-    owned?.stopAllVoices();
+    stopVoicesQuietly(owned);
     if (owned) closeInBackground(owned);
     state = { kind: 'stopped' };
     error = `Playback failed: ${message}`;
@@ -393,7 +402,7 @@ export function createTransportEngine(config: TransportEngineConfig): TransportE
     const positionMs = currentPositionMs();
     operationToken += 1;
     stopWakeLoop();
-    activeBackend?.stopAllVoices();
+    stopVoicesQuietly(activeBackend);
     state = { kind: 'paused', positionMs };
     updateSnapshot();
     notifyPlayhead();
@@ -404,7 +413,7 @@ export function createTransportEngine(config: TransportEngineConfig): TransportE
     stopWakeLoop();
     const owned = activeBackend;
     activeBackend = null;
-    owned?.stopAllVoices();
+    stopVoicesQuietly(owned);
     if (owned) closeInBackground(owned);
     state = { kind: 'stopped' };
     error = null;
@@ -417,7 +426,7 @@ export function createTransportEngine(config: TransportEngineConfig): TransportE
     stopWakeLoop();
     const owned = activeBackend;
     activeBackend = null;
-    owned?.stopAllVoices();
+    stopVoicesQuietly(owned);
     if (owned) closeInBackground(owned);
     state = { kind: 'stopped' };
     error = null;
