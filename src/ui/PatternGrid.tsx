@@ -98,6 +98,14 @@ export function PatternGrid({
   const pauseAvailable = transportControlsEnabled && transportSnapshot.state === 'playing';
   const resumeAvailable = transportControlsEnabled && transportSnapshot.state === 'paused';
   const stopAvailable = transportControlsEnabled && transportSnapshot.state !== 'stopped';
+  const transportLateText = [
+    transportSnapshot.lateSkippedCount > 0
+      ? `${transportSnapshot.lateSkippedCount} late skipped`
+      : '',
+    transportSnapshot.lateSkippedUnknown ? 'late skipped count unknown' : '',
+  ]
+    .filter((part) => part !== '')
+    .join(' · ');
   const transportStatusText = `${
     transportSnapshot.error
       ? `Audio error: ${transportSnapshot.error}`
@@ -108,7 +116,7 @@ export function PatternGrid({
           : transportSnapshot.state === 'paused'
             ? 'Paused'
             : 'Stopped'
-  }${transportSnapshot.lateSkippedCount > 0 ? ` · ${transportSnapshot.lateSkippedCount} late skipped` : ''}`;
+  }${transportLateText ? ` · ${transportLateText}` : ''}`;
 
   const toggleHit = (trackId: TrackId, position: Rational) => {
     if (!loadSettled || savingRef.current) return;

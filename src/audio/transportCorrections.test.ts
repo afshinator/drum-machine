@@ -1,6 +1,6 @@
 import { type MusicalDocument, parseDocument } from '../music/document';
 import type { PlannedEvent } from '../planner/planner';
-import type { AudioBackend, LateEventReport, WakeScheduler } from './audioBackend';
+import type { AudioBackend, LateEventReport, ScheduleOutcome, WakeScheduler } from './audioBackend';
 import { createTransportEngine } from './transportEngine';
 
 type Clock = { value: number };
@@ -35,7 +35,8 @@ class FakeBackend implements AudioBackend {
   resumeImpl: () => Promise<void> = () => Promise.resolve();
   closeImpl: () => Promise<void> = () => Promise.resolve();
   prepareImpl: () => void = () => {};
-  scheduleImpl: (event: PlannedEvent, whenMs: number) => void = () => {};
+  scheduleImpl: (event: PlannedEvent, whenMs: number) => ScheduleOutcome | undefined = () =>
+    undefined;
 
   constructor(private readonly clock: Clock) {}
 
@@ -61,10 +62,12 @@ class FakeBackend implements AudioBackend {
     return this.closeImpl();
   }
 
-  scheduleVoice(event: PlannedEvent, whenMs: number): void {
+  scheduleVoice(event: PlannedEvent, whenMs: number): ScheduleOutcome {
     this.calls.push('schedule');
-    this.scheduleImpl(event, whenMs);
+    const outcome = this.scheduleImpl(event, whenMs) ?? 'scheduled';
+    if (outcome === 'skipped') return 'skipped';
     this.scheduled.push({ event, whenMs });
+    return 'scheduled';
   }
 
   stopAllVoices(): void {
@@ -205,6 +208,7 @@ describe('T4 corrections', () => {
     expect(reports).toEqual([
       {
         occurrenceIds: ['kick:2/1@cycle0'],
+        missedCount: 1,
         expiredFromMs: 250,
         expiredToMs: 1100,
         truncated: false,
@@ -236,10 +240,15 @@ describe('T4 corrections', () => {
     await engine.play();
     clock.value = 600_100;
     expect(() => manual.tick()).not.toThrow();
-    expect(engine.getSnapshot()).toMatchObject({ state: 'playing', error: null });
+    expect(engine.getSnapshot()).toMatchObject({
+      state: 'playing',
+      error: null,
+      lateSkippedUnknown: true,
+    });
     expect(reports).toEqual([
       {
         occurrenceIds: [],
+        missedCount: null,
         expiredFromMs: 250,
         expiredToMs: 600_000,
         truncated: true,
@@ -249,6 +258,41 @@ describe('T4 corrections', () => {
       event: expect.objectContaining({ occurrenceId: 'kick:0/1@cycle300' }),
       whenMs: 600_100,
     });
+  });
+
+  it('T4R1/T4R2: accounts adapter-skipped simultaneous hits and reports them', async () => {
+    const clock: Clock = { value: 0 };
+    const backend = new FakeBackend(clock);
+    backend.scheduleImpl = () => 'skipped';
+    const manual = createManualScheduler();
+    const reports: LateEventReport[] = [];
+    const engine = createTransportEngine({
+      createBackend: () => backend,
+      scheduler: manual.scheduler,
+      lookaheadMs: 250,
+      wakeIntervalMs: 50,
+      startupHeadroomMs: 100,
+      getDocument: () => fixtureDocument(true),
+      onLateEvent: (report) => reports.push(report),
+    });
+
+    await engine.play();
+    expect(engine.getSnapshot()).toMatchObject({
+      state: 'playing',
+      error: null,
+      lateSkippedCount: 2,
+      lateSkippedUnknown: false,
+    });
+    expect(backend.scheduled).toEqual([]);
+    expect(reports).toEqual([
+      {
+        occurrenceIds: ['kick:0/1@cycle0', 'snare:0/1@cycle0'],
+        missedCount: 2,
+        expiredFromMs: 0,
+        expiredToMs: 0,
+        truncated: false,
+      },
+    ]);
   });
 
   it('T4R2: stops safely on future planner failure without repeated scheduling', async () => {

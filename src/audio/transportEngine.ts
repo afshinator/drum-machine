@@ -73,10 +73,16 @@ export function createTransportEngine(config: TransportEngineConfig): TransportE
   let state: InternalState = { kind: 'stopped' };
   let error: string | null = null;
   let lateSkippedCount = 0;
+  let lateSkippedUnknown = false;
   let activeBackend: AudioBackend | null = null;
   let stopScheduler: (() => void) | null = null;
   let operationToken = 0;
-  let snapshot: TransportSnapshot = { state: 'stopped', error: null, lateSkippedCount: 0 };
+  let snapshot: TransportSnapshot = {
+    state: 'stopped',
+    error: null,
+    lateSkippedCount: 0,
+    lateSkippedUnknown: false,
+  };
   const transportListeners = new Set<(snapshot: TransportSnapshot) => void>();
   const playheadListeners = new Set<(positionMs: number) => void>();
 
@@ -108,11 +114,12 @@ export function createTransportEngine(config: TransportEngineConfig): TransportE
     if (
       snapshot.state === nextState &&
       snapshot.error === error &&
-      snapshot.lateSkippedCount === lateSkippedCount
+      snapshot.lateSkippedCount === lateSkippedCount &&
+      snapshot.lateSkippedUnknown === lateSkippedUnknown
     ) {
       return;
     }
-    snapshot = { state: nextState, error, lateSkippedCount };
+    snapshot = { state: nextState, error, lateSkippedCount, lateSkippedUnknown };
     for (const listener of [...transportListeners]) {
       listener(snapshot);
     }
@@ -148,10 +155,16 @@ export function createTransportEngine(config: TransportEngineConfig): TransportE
 
   const emitLateReport = (report: LateEventReport): void => {
     if (!report.truncated && report.occurrenceIds.length === 0) return;
+    let snapshotChanged = false;
     if (report.occurrenceIds.length > 0) {
       lateSkippedCount += report.occurrenceIds.length;
-      updateSnapshot();
+      snapshotChanged = true;
     }
+    if (report.truncated) {
+      lateSkippedUnknown = true;
+      snapshotChanged = true;
+    }
+    if (snapshotChanged) updateSnapshot();
     if (onLateEvent) {
       try {
         onLateEvent(report);
@@ -200,6 +213,7 @@ export function createTransportEngine(config: TransportEngineConfig): TransportE
       if (expiredToMs - expiredFromMs > MAX_PLAN_QUERY_MS) {
         emitLateReport({
           occurrenceIds: [],
+          missedCount: null,
           expiredFromMs,
           expiredToMs,
           truncated: true,
@@ -216,7 +230,13 @@ export function createTransportEngine(config: TransportEngineConfig): TransportE
         } catch {
           truncated = true;
         }
-        emitLateReport({ occurrenceIds, expiredFromMs, expiredToMs, truncated });
+        emitLateReport({
+          occurrenceIds,
+          missedCount: truncated ? null : occurrenceIds.length,
+          expiredFromMs,
+          expiredToMs,
+          truncated,
+        });
       }
       playing.frontierMs = expiredToMs;
     }
@@ -230,14 +250,26 @@ export function createTransportEngine(config: TransportEngineConfig): TransportE
         failPlayback(`planner: ${errorMessage(planError)}`);
         return;
       }
+      const adapterSkipped: PlannedEvent[] = [];
       for (const event of events) {
         if (event.onsetMs < musicalNow) continue;
         try {
-          backend.scheduleVoice(event, playing.anchorAudioMs + event.onsetMs);
+          const outcome = backend.scheduleVoice(event, playing.anchorAudioMs + event.onsetMs);
+          if (outcome === 'skipped') adapterSkipped.push(event);
         } catch (scheduleError) {
           failPlayback(`adapter: ${errorMessage(scheduleError)}`);
           return;
         }
+      }
+      if (adapterSkipped.length > 0) {
+        const skippedOnsets = adapterSkipped.map((event) => event.onsetMs);
+        emitLateReport({
+          occurrenceIds: adapterSkipped.map((event) => event.occurrenceId),
+          missedCount: adapterSkipped.length,
+          expiredFromMs: Math.min(...skippedOnsets),
+          expiredToMs: Math.max(...skippedOnsets),
+          truncated: false,
+        });
       }
       playing.frontierMs = targetFrontierMs;
     }
@@ -353,6 +385,7 @@ export function createTransportEngine(config: TransportEngineConfig): TransportE
     const token = operationToken;
     error = null;
     lateSkippedCount = 0;
+    lateSkippedUnknown = false;
     state = { kind: 'starting' };
     updateSnapshot();
     notifyPlayhead();
@@ -434,7 +467,7 @@ export function createTransportEngine(config: TransportEngineConfig): TransportE
     if (owned) closeInBackground(owned);
     state = { kind: 'stopped' };
     error = null;
-    snapshot = { state: 'stopped', error: null, lateSkippedCount };
+    snapshot = { state: 'stopped', error: null, lateSkippedCount, lateSkippedUnknown };
     transportListeners.clear();
     playheadListeners.clear();
   };

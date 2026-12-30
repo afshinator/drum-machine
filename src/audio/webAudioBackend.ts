@@ -1,5 +1,5 @@
 import type { TrackId } from '../music/document';
-import type { AudioBackend } from './audioBackend';
+import type { AudioBackend, ScheduleOutcome } from './audioBackend';
 
 const SOUND_DURATION_SECONDS = 0.5;
 
@@ -74,17 +74,26 @@ export function createWebAudioBackend(): AudioBackend {
       activeVoices.clear();
       await context.close();
     },
-    scheduleVoice: (event, whenMs) => {
+    scheduleVoice: (event, whenMs): ScheduleOutcome => {
       const whenSeconds = whenMs / 1000;
-      if (whenSeconds < context.currentTime) return;
+      if (whenSeconds < context.currentTime) return 'skipped';
       const source = context.createBufferSource();
       source.buffer = bufferFor(event.trackId);
       source.connect(context.destination);
       source.onended = () => {
         activeVoices.delete(source);
       };
+      if (whenSeconds < context.currentTime) {
+        try {
+          source.disconnect();
+        } catch {
+          // The source was never started; disconnecting is best effort.
+        }
+        return 'skipped';
+      }
       source.start(whenSeconds);
       activeVoices.add(source);
+      return 'scheduled';
     },
     stopAllVoices: () => {
       for (const voice of [...activeVoices]) {

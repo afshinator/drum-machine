@@ -57,6 +57,7 @@ function createFakeBackend(clock: { value: number }, resumeImpl: () => Promise<v
     close: async () => {},
     scheduleVoice: (event: PlannedEvent, whenMs: number) => {
       scheduled.push({ occurrenceId: event.occurrenceId, whenMs });
+      return 'scheduled' as const;
     },
     stopAllVoices: () => {
       stopAllCalls += 1;
@@ -212,5 +213,43 @@ describe('transport UI integration', () => {
     });
     expect(utils.getByTestId('play-button').props.accessibilityState?.disabled).toBe(false);
     expect(fakeBackend.scheduled).toEqual([]);
+  });
+
+  it('shows an unknown late-skip count in transport status after a truncated gap', async () => {
+    const clock = { value: 0 };
+    const fakeBackend = createFakeBackend(clock, () => Promise.resolve());
+    const manual = createManualScheduler();
+    const storage = memoryStorage(serializeDocument(savedDocument()));
+
+    const utils = await render(
+      <PatternGrid
+        storage={storage}
+        createTransportEngine={(documentProvider) =>
+          createTransportEngine({
+            createBackend: () => fakeBackend.backend,
+            scheduler: manual.scheduler,
+            lookaheadMs: 250,
+            wakeIntervalMs: 50,
+            startupHeadroomMs: 100,
+            getDocument: documentProvider,
+          })
+        }
+      />,
+    );
+
+    await waitFor(() => {
+      expect(utils.getByTestId('play-button').props.accessibilityState?.disabled).toBe(false);
+    });
+    await fireEvent.press(utils.getByTestId('play-button'));
+    await waitFor(() => {
+      expect(utils.getByTestId('transport-status').props.children).toBe('Playing');
+    });
+    await act(async () => {
+      clock.value = 600_100;
+      manual.tick();
+    });
+    expect(utils.getByTestId('transport-status').props.children).toBe(
+      'Playing · late skipped count unknown',
+    );
   });
 });

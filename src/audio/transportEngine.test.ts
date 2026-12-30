@@ -1,6 +1,6 @@
 import { type MusicalDocument, parseDocument } from '../music/document';
 import type { PlannedEvent } from '../planner/planner';
-import type { AudioBackend, WakeScheduler } from './audioBackend';
+import type { AudioBackend, ScheduleOutcome, WakeScheduler } from './audioBackend';
 import { createTransportEngine } from './transportEngine';
 
 type Clock = { value: number };
@@ -49,8 +49,9 @@ class FakeBackend implements AudioBackend {
     return Promise.resolve();
   }
 
-  scheduleVoice(event: PlannedEvent, whenMs: number): void {
+  scheduleVoice(event: PlannedEvent, whenMs: number): ScheduleOutcome {
     this.scheduled.push({ event, whenMs });
+    return 'scheduled';
   }
 
   stopAllVoices(): void {
@@ -112,7 +113,12 @@ describe('transport engine', () => {
     });
 
     await engine.play();
-    expect(engine.getSnapshot()).toEqual({ state: 'playing', error: null, lateSkippedCount: 0 });
+    expect(engine.getSnapshot()).toEqual({
+      state: 'playing',
+      error: null,
+      lateSkippedCount: 0,
+      lateSkippedUnknown: false,
+    });
     expect(manual.intervals).toEqual([50]);
     expect(backend.scheduled.map((item) => [item.event.occurrenceId, item.whenMs])).toEqual([
       ['kick:0/1@cycle0', 100],
@@ -122,7 +128,12 @@ describe('transport engine', () => {
     manual.tick();
     clock.value = 700;
     engine.pause();
-    expect(engine.getSnapshot()).toEqual({ state: 'paused', error: null, lateSkippedCount: 0 });
+    expect(engine.getSnapshot()).toEqual({
+      state: 'paused',
+      error: null,
+      lateSkippedCount: 0,
+      lateSkippedUnknown: false,
+    });
     expect(engine.getPlayheadPositionMs()).toBe(600);
     expect(backend.stopAllCalls).toBe(1);
     expect(manual.active).toBe(false);
@@ -130,7 +141,12 @@ describe('transport engine', () => {
     clock.value = 2000;
     expect(engine.getPlayheadPositionMs()).toBe(600);
     await engine.resume();
-    expect(engine.getSnapshot()).toEqual({ state: 'playing', error: null, lateSkippedCount: 0 });
+    expect(engine.getSnapshot()).toEqual({
+      state: 'playing',
+      error: null,
+      lateSkippedCount: 0,
+      lateSkippedUnknown: false,
+    });
     expect(manual.active).toBe(true);
 
     clock.value = 2300;
@@ -145,7 +161,12 @@ describe('transport engine', () => {
 
     clock.value = 2500;
     engine.stop();
-    expect(engine.getSnapshot()).toEqual({ state: 'stopped', error: null, lateSkippedCount: 0 });
+    expect(engine.getSnapshot()).toEqual({
+      state: 'stopped',
+      error: null,
+      lateSkippedCount: 0,
+      lateSkippedUnknown: false,
+    });
     expect(engine.getPlayheadPositionMs()).toBe(0);
     expect(backend.stopAllCalls).toBe(2);
     expect(manual.active).toBe(false);
@@ -210,7 +231,12 @@ describe('transport engine', () => {
     expect(first?.closeCalls).toBe(1);
     expect(second?.resumeCalls).toBe(1);
     expect(second?.prepareCalls).toBe(1);
-    expect(engine.getSnapshot()).toEqual({ state: 'playing', error: null, lateSkippedCount: 0 });
+    expect(engine.getSnapshot()).toEqual({
+      state: 'playing',
+      error: null,
+      lateSkippedCount: 0,
+      lateSkippedUnknown: false,
+    });
     expect(second?.scheduled).toHaveLength(1);
     expect(document.revision).toBe(7);
   });
@@ -244,6 +270,7 @@ describe('transport engine', () => {
       state: 'stopped',
       error: 'Audio unavailable: still closed',
       lateSkippedCount: 0,
+      lateSkippedUnknown: false,
     });
     expect(created[1]?.scheduled).toEqual([]);
     expect(manual.intervals).toEqual([]);
@@ -273,11 +300,21 @@ describe('transport engine', () => {
     const playPromise = engine.play();
     expect(engine.getSnapshot().state).toBe('starting');
     engine.stop();
-    expect(engine.getSnapshot()).toEqual({ state: 'stopped', error: null, lateSkippedCount: 0 });
+    expect(engine.getSnapshot()).toEqual({
+      state: 'stopped',
+      error: null,
+      lateSkippedCount: 0,
+      lateSkippedUnknown: false,
+    });
     resumeGate.resolve();
     await playPromise;
 
-    expect(engine.getSnapshot()).toEqual({ state: 'stopped', error: null, lateSkippedCount: 0 });
+    expect(engine.getSnapshot()).toEqual({
+      state: 'stopped',
+      error: null,
+      lateSkippedCount: 0,
+      lateSkippedUnknown: false,
+    });
     expect(backend.scheduled).toEqual([]);
     expect(manual.active).toBe(false);
     expect(manual.intervals).toEqual([]);
@@ -309,7 +346,12 @@ describe('transport engine', () => {
     resumeGate.reject(new Error('late rejection'));
     await playPromise;
 
-    expect(engine.getSnapshot()).toEqual({ state: 'stopped', error: null, lateSkippedCount: 0 });
+    expect(engine.getSnapshot()).toEqual({
+      state: 'stopped',
+      error: null,
+      lateSkippedCount: 0,
+      lateSkippedUnknown: false,
+    });
     expect(createdCount).toBe(1);
     expect(backend.closeCalls).toBe(1);
     expect(manual.active).toBe(false);
