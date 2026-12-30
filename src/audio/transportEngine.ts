@@ -340,7 +340,11 @@ export function createTransportEngine(config: TransportEngineConfig): TransportE
     updateSnapshot();
     wake();
     if (state.kind !== 'playing' || token !== operationToken) return;
-    startWakeLoop();
+    try {
+      startWakeLoop();
+    } catch (schedulerError) {
+      failPlayback(`scheduler: ${errorMessage(schedulerError)}`);
+    }
   };
 
   const play = async (): Promise<void> => {

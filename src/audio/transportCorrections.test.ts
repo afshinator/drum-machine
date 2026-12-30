@@ -594,4 +594,30 @@ describe('T4 corrections', () => {
     expect(() => engine.dispose()).not.toThrow();
     expect(engine.getSnapshot()).toMatchObject({ state: 'stopped', error: null });
   });
+
+  it('T4R2: handles scheduler startup failure after initial voice scheduling', async () => {
+    const clock: Clock = { value: 0 };
+    const backend = new FakeBackend(clock);
+    const engine = createTransportEngine({
+      createBackend: () => backend,
+      scheduler: {
+        start() {
+          throw new Error('scheduler start failed');
+        },
+      },
+      lookaheadMs: 250,
+      wakeIntervalMs: 50,
+      startupHeadroomMs: 100,
+      getDocument: () => fixtureDocument(),
+    });
+
+    await expect(engine.play()).resolves.toBeUndefined();
+    expect(engine.getSnapshot()).toMatchObject({
+      state: 'stopped',
+      error: expect.stringContaining('scheduler start failed'),
+    });
+    expect(backend.scheduled.length).toBeGreaterThan(0);
+    expect(backend.stopAllCalls).toBeGreaterThanOrEqual(1);
+    expect(backend.closeCalls).toBeGreaterThanOrEqual(1);
+  });
 });
