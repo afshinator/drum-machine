@@ -1,7 +1,7 @@
 import type { TrackId } from '../music/document';
 import type { AudioBackend } from './audioBackend';
 
-const SOUND_DURATION_SECONDS = 0.2;
+const SOUND_DURATION_SECONDS = 0.5;
 
 type AudioApiModule = typeof import('react-native-audio-api');
 
@@ -44,14 +44,21 @@ export function createWebAudioBackend(): AudioBackend {
   };
 
   const bufferFor = (trackId: TrackId) => {
-    const existing = buffers.get(trackId);
-    if (existing) return existing;
-    const buffer = trackId === 'kick' ? createKickBuffer() : createSnareBuffer();
-    buffers.set(trackId, buffer);
+    const buffer = buffers.get(trackId);
+    if (!buffer) {
+      throw new Error(`Audio buffers are not prepared for track "${trackId}"`);
+    }
     return buffer;
   };
 
+  const prepareBuffers = (): void => {
+    if (buffers.size > 0) return;
+    buffers.set('kick', createKickBuffer());
+    buffers.set('snare', createSnareBuffer());
+  };
+
   return {
+    prepare: prepareBuffers,
     nowMs: () => context.currentTime * 1000,
     resume: async () => {
       await context.resume();
@@ -68,10 +75,11 @@ export function createWebAudioBackend(): AudioBackend {
       await context.close();
     },
     scheduleVoice: (event, whenMs) => {
+      const whenSeconds = whenMs / 1000;
+      if (whenSeconds < context.currentTime) return;
       const source = context.createBufferSource();
       source.buffer = bufferFor(event.trackId);
       source.connect(context.destination);
-      const whenSeconds = Math.max(whenMs / 1000, context.currentTime);
       source.onended = () => {
         activeVoices.delete(source);
       };

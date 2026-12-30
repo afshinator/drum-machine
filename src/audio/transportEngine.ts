@@ -1,7 +1,8 @@
 import type { MusicalDocument } from '../music/document';
-import { planEvents } from '../planner/planner';
+import { MAX_PLAN_QUERY_MS, type PlannedEvent, planEvents } from '../planner/planner';
 import type {
   AudioBackend,
+  LateEventReport,
   TransportSnapshot,
   TransportState,
   WakeScheduler,
@@ -12,7 +13,9 @@ export type TransportEngineConfig = {
   readonly scheduler: WakeScheduler;
   readonly lookaheadMs: number;
   readonly wakeIntervalMs: number;
+  readonly startupHeadroomMs: number;
   readonly getDocument: () => MusicalDocument;
+  readonly onLateEvent?: (report: LateEventReport) => void;
 };
 
 export type TransportEngine = {
@@ -33,7 +36,9 @@ type InternalState =
   | { readonly kind: 'paused'; readonly positionMs: number }
   | {
       readonly kind: 'playing';
+      readonly startAudioMs: number;
       readonly anchorAudioMs: number;
+      readonly resumePositionMs: number;
       frontierMs: number;
     };
 
@@ -42,7 +47,15 @@ function errorMessage(error: unknown): string {
 }
 
 export function createTransportEngine(config: TransportEngineConfig): TransportEngine {
-  const { createBackend, scheduler, lookaheadMs, wakeIntervalMs, getDocument } = config;
+  const {
+    createBackend,
+    scheduler,
+    lookaheadMs,
+    wakeIntervalMs,
+    startupHeadroomMs,
+    getDocument,
+    onLateEvent,
+  } = config;
   if (!Number.isFinite(lookaheadMs) || lookaheadMs <= 0) {
     throw new RangeError(`lookaheadMs must be a positive finite number, received ${lookaheadMs}`);
   }
@@ -51,20 +64,28 @@ export function createTransportEngine(config: TransportEngineConfig): TransportE
       `wakeIntervalMs must be a positive finite number, received ${wakeIntervalMs}`,
     );
   }
+  if (!Number.isFinite(startupHeadroomMs) || startupHeadroomMs <= 0) {
+    throw new RangeError(
+      `startupHeadroomMs must be a positive finite number, received ${startupHeadroomMs}`,
+    );
+  }
 
   let state: InternalState = { kind: 'stopped' };
   let error: string | null = null;
-  let backend: AudioBackend | null = null;
+  let lateSkippedCount = 0;
+  let activeBackend: AudioBackend | null = null;
   let stopScheduler: (() => void) | null = null;
   let operationToken = 0;
-  let snapshot: TransportSnapshot = { state: 'stopped', error: null };
+  let snapshot: TransportSnapshot = { state: 'stopped', error: null, lateSkippedCount: 0 };
   const transportListeners = new Set<(snapshot: TransportSnapshot) => void>();
   const playheadListeners = new Set<(positionMs: number) => void>();
 
   const currentPositionMs = (): number => {
     switch (state.kind) {
       case 'playing':
-        return backend ? Math.max(0, backend.nowMs() - state.anchorAudioMs) : 0;
+        return activeBackend
+          ? Math.max(state.resumePositionMs, activeBackend.nowMs() - state.anchorAudioMs)
+          : state.resumePositionMs;
       case 'paused':
         return state.positionMs;
       default:
@@ -81,8 +102,14 @@ export function createTransportEngine(config: TransportEngineConfig): TransportE
 
   const updateSnapshot = (): void => {
     const nextState: TransportState = state.kind;
-    if (snapshot.state === nextState && snapshot.error === error) return;
-    snapshot = { state: nextState, error };
+    if (
+      snapshot.state === nextState &&
+      snapshot.error === error &&
+      snapshot.lateSkippedCount === lateSkippedCount
+    ) {
+      return;
+    }
+    snapshot = { state: nextState, error, lateSkippedCount };
     for (const listener of [...transportListeners]) {
       listener(snapshot);
     }
@@ -95,34 +122,30 @@ export function createTransportEngine(config: TransportEngineConfig): TransportE
     stop();
   };
 
-  const wake = (): void => {
-    if (state.kind !== 'playing' || !backend) return;
-    const musicalNow = backend.nowMs() - state.anchorAudioMs;
-    const targetFrontierMs = musicalNow + lookaheadMs;
-    if (targetFrontierMs > state.frontierMs) {
-      const events = planEvents(getDocument(), {
-        startMs: state.frontierMs,
-        endMs: targetFrontierMs,
-      });
-      for (const event of events) {
-        if (event.onsetMs < musicalNow) continue;
-        backend.scheduleVoice(event, state.anchorAudioMs + event.onsetMs);
-      }
-      state.frontierMs = targetFrontierMs;
-    }
-    notifyPlayhead();
-  };
-
-  const startWakeLoop = (): void => {
-    stopWakeLoop();
-    stopScheduler = scheduler.start(wakeIntervalMs, wake);
-  };
-
-  const closeBackendQuietly = async (target: AudioBackend): Promise<void> => {
+  const closeQuietly = async (target: AudioBackend): Promise<void> => {
     try {
       await target.close();
     } catch {
-      // Closing a failed context is best effort; the failure is reported from resume().
+      // Closing a failed context is best effort; the start failure is reported from resume/prepare.
+    }
+  };
+
+  const closeInBackground = (target: AudioBackend): void => {
+    void closeQuietly(target);
+  };
+
+  const emitLateReport = (report: LateEventReport): void => {
+    if (!report.truncated && report.occurrenceIds.length === 0) return;
+    if (report.occurrenceIds.length > 0) {
+      lateSkippedCount += report.occurrenceIds.length;
+      updateSnapshot();
+    }
+    if (onLateEvent) {
+      try {
+        onLateEvent(report);
+      } catch {
+        // Reporting listeners must not break scheduling.
+      }
     }
   };
 
@@ -133,55 +156,166 @@ export function createTransportEngine(config: TransportEngineConfig): TransportE
     notifyPlayhead();
   };
 
-  const ensureBackendRunning = async (token: number): Promise<AudioBackend | null> => {
-    let candidate: AudioBackend;
-    try {
-      candidate = backend ?? createBackend();
-      backend = candidate;
-    } catch (creationError) {
-      if (token !== operationToken) return null;
-      reportStartFailure(errorMessage(creationError));
-      return null;
+  const failPlayback = (message: string): void => {
+    operationToken += 1;
+    stopWakeLoop();
+    const owned = activeBackend;
+    activeBackend = null;
+    owned?.stopAllVoices();
+    if (owned) closeInBackground(owned);
+    state = { kind: 'stopped' };
+    error = `Playback failed: ${message}`;
+    updateSnapshot();
+    notifyPlayhead();
+  };
+
+  const wake = (): void => {
+    if (state.kind !== 'playing' || !activeBackend) return;
+    const playing = state;
+    const backend = activeBackend;
+    const musicalNow = Math.max(playing.resumePositionMs, backend.nowMs() - playing.anchorAudioMs);
+    const targetFrontierMs = musicalNow + lookaheadMs;
+
+    if (musicalNow > playing.frontierMs) {
+      const expiredFromMs = playing.frontierMs;
+      const expiredToMs = musicalNow;
+      if (expiredToMs - expiredFromMs > MAX_PLAN_QUERY_MS) {
+        emitLateReport({
+          occurrenceIds: [],
+          expiredFromMs,
+          expiredToMs,
+          truncated: true,
+        });
+      } else {
+        let occurrenceIds: string[] = [];
+        let truncated = false;
+        try {
+          const expiredEvents = planEvents(getDocument(), {
+            startMs: expiredFromMs,
+            endMs: expiredToMs,
+          });
+          occurrenceIds = expiredEvents.map((event) => event.occurrenceId);
+        } catch {
+          truncated = true;
+        }
+        emitLateReport({ occurrenceIds, expiredFromMs, expiredToMs, truncated });
+      }
+      playing.frontierMs = expiredToMs;
     }
 
-    try {
-      await candidate.resume();
-    } catch {
-      if (token !== operationToken) return null;
-      await closeBackendQuietly(candidate);
-      if (token !== operationToken) return null;
-
+    const futureStartMs = Math.max(playing.frontierMs, musicalNow);
+    if (targetFrontierMs > futureStartMs) {
+      let events: PlannedEvent[];
       try {
-        candidate = createBackend();
-        backend = candidate;
+        events = planEvents(getDocument(), { startMs: futureStartMs, endMs: targetFrontierMs });
+      } catch (planError) {
+        failPlayback(`planner: ${errorMessage(planError)}`);
+        return;
+      }
+      for (const event of events) {
+        if (event.onsetMs < musicalNow) continue;
+        try {
+          backend.scheduleVoice(event, playing.anchorAudioMs + event.onsetMs);
+        } catch (scheduleError) {
+          failPlayback(`adapter: ${errorMessage(scheduleError)}`);
+          return;
+        }
+      }
+      playing.frontierMs = targetFrontierMs;
+    }
+    notifyPlayhead();
+  };
+
+  const startWakeLoop = (): void => {
+    stopWakeLoop();
+    stopScheduler = scheduler.start(wakeIntervalMs, wake);
+  };
+
+  const ensureBackendReady = async (
+    candidate: AudioBackend,
+    token: number,
+  ): Promise<AudioBackend | null> => {
+    let current = candidate;
+    try {
+      await current.resume();
+    } catch {
+      if (token !== operationToken) {
+        closeInBackground(current);
+        return null;
+      }
+      await closeQuietly(current);
+      if (token !== operationToken) return null;
+      let replacement: AudioBackend;
+      try {
+        replacement = createBackend();
       } catch (recreateError) {
         if (token !== operationToken) return null;
         reportStartFailure(errorMessage(recreateError));
         return null;
       }
-
+      if (token !== operationToken) {
+        closeInBackground(replacement);
+        return null;
+      }
       try {
-        await candidate.resume();
+        await replacement.resume();
       } catch (secondError) {
-        if (token !== operationToken) return null;
-        backend = null;
-        await closeBackendQuietly(candidate);
+        if (token !== operationToken) {
+          closeInBackground(replacement);
+          return null;
+        }
+        await closeQuietly(replacement);
         if (token !== operationToken) return null;
         reportStartFailure(errorMessage(secondError));
         return null;
       }
+      if (token !== operationToken) {
+        closeInBackground(replacement);
+        return null;
+      }
+      current = replacement;
     }
-
-    if (token !== operationToken) return null;
-    return candidate;
+    if (token !== operationToken) {
+      closeInBackground(current);
+      return null;
+    }
+    try {
+      current.prepare();
+    } catch (prepareError) {
+      if (token !== operationToken) {
+        closeInBackground(current);
+        return null;
+      }
+      await closeQuietly(current);
+      if (token !== operationToken) return null;
+      reportStartFailure(`prepare: ${errorMessage(prepareError)}`);
+      return null;
+    }
+    if (token !== operationToken) {
+      closeInBackground(current);
+      return null;
+    }
+    return current;
   };
 
-  const startWakeLoopAndPlay = (positionMs: number, activeBackend: AudioBackend): void => {
-    const anchorAudioMs = activeBackend.nowMs() - positionMs;
-    state = { kind: 'playing', anchorAudioMs, frontierMs: positionMs };
+  const startPlaying = (positionMs: number, backend: AudioBackend, token: number): void => {
+    if (token !== operationToken) {
+      closeInBackground(backend);
+      return;
+    }
+    activeBackend = backend;
     error = null;
+    const startAudioMs = backend.nowMs() + startupHeadroomMs;
+    state = {
+      kind: 'playing',
+      startAudioMs,
+      anchorAudioMs: startAudioMs - positionMs,
+      resumePositionMs: positionMs,
+      frontierMs: positionMs,
+    };
     updateSnapshot();
     wake();
+    if (state.kind !== 'playing' || token !== operationToken) return;
     startWakeLoop();
   };
 
@@ -190,12 +324,25 @@ export function createTransportEngine(config: TransportEngineConfig): TransportE
     operationToken += 1;
     const token = operationToken;
     error = null;
+    lateSkippedCount = 0;
     state = { kind: 'starting' };
     updateSnapshot();
     notifyPlayhead();
-    const activeBackend = await ensureBackendRunning(token);
-    if (!activeBackend || token !== operationToken) return;
-    startWakeLoopAndPlay(0, activeBackend);
+    let candidate: AudioBackend;
+    try {
+      candidate = createBackend();
+    } catch (creationError) {
+      if (token !== operationToken) return;
+      reportStartFailure(errorMessage(creationError));
+      return;
+    }
+    if (token !== operationToken) {
+      closeInBackground(candidate);
+      return;
+    }
+    const ready = await ensureBackendReady(candidate, token);
+    if (!ready || token !== operationToken) return;
+    startPlaying(0, ready, token);
   };
 
   const resume = async (): Promise<void> => {
@@ -206,9 +353,24 @@ export function createTransportEngine(config: TransportEngineConfig): TransportE
     error = null;
     state = { kind: 'starting' };
     updateSnapshot();
-    const activeBackend = await ensureBackendRunning(token);
-    if (!activeBackend || token !== operationToken) return;
-    startWakeLoopAndPlay(preservedPositionMs, activeBackend);
+    let candidate = activeBackend;
+    activeBackend = null;
+    if (!candidate) {
+      try {
+        candidate = createBackend();
+      } catch (creationError) {
+        if (token !== operationToken) return;
+        reportStartFailure(errorMessage(creationError));
+        return;
+      }
+    }
+    if (token !== operationToken) {
+      closeInBackground(candidate);
+      return;
+    }
+    const ready = await ensureBackendReady(candidate, token);
+    if (!ready || token !== operationToken) return;
+    startPlaying(preservedPositionMs, ready, token);
   };
 
   const pause = (): void => {
@@ -216,7 +378,7 @@ export function createTransportEngine(config: TransportEngineConfig): TransportE
     const positionMs = currentPositionMs();
     operationToken += 1;
     stopWakeLoop();
-    backend?.stopAllVoices();
+    activeBackend?.stopAllVoices();
     state = { kind: 'paused', positionMs };
     updateSnapshot();
     notifyPlayhead();
@@ -225,7 +387,10 @@ export function createTransportEngine(config: TransportEngineConfig): TransportE
   const stop = (): void => {
     operationToken += 1;
     stopWakeLoop();
-    backend?.stopAllVoices();
+    const owned = activeBackend;
+    activeBackend = null;
+    owned?.stopAllVoices();
+    if (owned) closeInBackground(owned);
     state = { kind: 'stopped' };
     error = null;
     updateSnapshot();
@@ -235,16 +400,15 @@ export function createTransportEngine(config: TransportEngineConfig): TransportE
   const dispose = (): void => {
     operationToken += 1;
     stopWakeLoop();
-    backend?.stopAllVoices();
-    const activeBackend = backend;
-    backend = null;
+    const owned = activeBackend;
+    activeBackend = null;
+    owned?.stopAllVoices();
+    if (owned) closeInBackground(owned);
     state = { kind: 'stopped' };
     error = null;
+    snapshot = { state: 'stopped', error: null, lateSkippedCount };
     transportListeners.clear();
     playheadListeners.clear();
-    if (activeBackend) {
-      void activeBackend.close().catch(() => {});
-    }
   };
 
   return {

@@ -51,6 +51,7 @@ function createFakeBackend(clock: { value: number }, resumeImpl: () => Promise<v
   const scheduled: Array<{ occurrenceId: string; whenMs: number }> = [];
   let stopAllCalls = 0;
   const backend: AudioBackend = {
+    prepare: () => {},
     nowMs: () => clock.value,
     resume: resumeImpl,
     close: async () => {},
@@ -106,6 +107,7 @@ describe('transport UI integration', () => {
             scheduler: manual.scheduler,
             lookaheadMs: 250,
             wakeIntervalMs: 50,
+            startupHeadroomMs: 100,
             getDocument: documentProvider,
           });
         }}
@@ -124,7 +126,7 @@ describe('transport UI integration', () => {
     await waitFor(() => {
       expect(utils.getByTestId('transport-status').props.children).toBe('Playing');
     });
-    expect(fakeBackend.scheduled).toEqual([{ occurrenceId: 'kick:0/1@cycle0', whenMs: 0 }]);
+    expect(fakeBackend.scheduled).toEqual([{ occurrenceId: 'kick:0/1@cycle0', whenMs: 100 }]);
 
     const markerLeft = () =>
       StyleSheet.flatten(utils.getByTestId('playhead-marker').props.style).left;
@@ -132,12 +134,12 @@ describe('transport UI integration', () => {
     mockGridSurfaceRenderCount = 0;
 
     await act(async () => {
-      clock.value = 500;
+      clock.value = 600;
       manual.tick();
     });
     expect(markerLeft()).toBe('25%');
     await act(async () => {
-      clock.value = 1000;
+      clock.value = 1100;
       manual.tick();
     });
     expect(markerLeft()).toBe('50%');
@@ -161,7 +163,7 @@ describe('transport UI integration', () => {
       expect(utils.getByTestId('transport-status').props.children).toBe('Playing');
     });
     await act(async () => {
-      clock.value = 3500;
+      clock.value = 3600;
       manual.tick();
     });
     expect(markerLeft()).toBe('75%');
@@ -192,6 +194,7 @@ describe('transport UI integration', () => {
             scheduler: manual.scheduler,
             lookaheadMs: 250,
             wakeIntervalMs: 50,
+            startupHeadroomMs: 100,
             getDocument: documentProvider,
           })
         }
