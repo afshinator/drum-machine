@@ -26,6 +26,12 @@ export type TransportEngine = {
   dispose(): void;
   getSnapshot(): TransportSnapshot;
   getPlayheadPositionMs(): number;
+  getDiagnostics(): {
+    readonly state: TransportState;
+    readonly committedFrontierMs: number | null;
+    readonly anchorAudioMs: number | null;
+    readonly resumePositionMs: number | null;
+  };
   subscribeTransport(listener: (snapshot: TransportSnapshot) => void): () => void;
   subscribePlayhead(listener: (positionMs: number) => void): () => void;
 };
@@ -488,6 +494,31 @@ export function createTransportEngine(config: TransportEngineConfig): TransportE
     dispose,
     getSnapshot: () => snapshot,
     getPlayheadPositionMs: currentPositionMs,
+    getDiagnostics: () => {
+      switch (state.kind) {
+        case 'playing':
+          return {
+            state: 'playing',
+            committedFrontierMs: state.frontierMs,
+            anchorAudioMs: state.anchorAudioMs,
+            resumePositionMs: state.resumePositionMs,
+          };
+        case 'paused':
+          return {
+            state: 'paused',
+            committedFrontierMs: null,
+            anchorAudioMs: null,
+            resumePositionMs: state.positionMs,
+          };
+        default:
+          return {
+            state: state.kind,
+            committedFrontierMs: null,
+            anchorAudioMs: null,
+            resumePositionMs: null,
+          };
+      }
+    },
     subscribeTransport: (listener) => {
       transportListeners.add(listener);
       return () => {

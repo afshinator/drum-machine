@@ -9,6 +9,10 @@ const config: ExpoConfig = {
   version: '0.1.0',
   userInterfaceStyle: 'light',
   plugins: ['expo-sqlite'],
+  android: {
+    package: 'com.afshin.drummachine',
+  },
+  owner: 'afshinator',
   web: { bundler: 'metro', output: 'single' },
   ...(basePath === '/' ? {} : { experiments: { baseUrl: basePath } }),
 };
