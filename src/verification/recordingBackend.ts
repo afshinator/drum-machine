@@ -13,15 +13,29 @@ import type {
  *
  * Production transport recovery semantics require `createBackend()` to return a
  * FRESH backend each time the engine requests one (initial resume failure then
- * recreates, and Play -> Stop -> Play recreates). We preserve that: the engine
- * gets a new production backend instance per request, and each instance wraps it
- * in a recorder that appends to a SHARED evidence store so evidence accumulates
- * across recreations (F2).
+ * recreates, and Play -> Stop -> Play recreates). We preserve that: each new
+ * backend instance wraps a fresh production backend and appends to a SHARED
+ * evidence store (F2).
+ *
+ * F3: document revision edits are observed at the actual publication boundary
+ * by an explicit observeDocument() call (driven by the verification entry, not
+ * from within scheduleVoice), so two edits are recorded as two distinct
+ * observations with their own timestamps and transport context rather than
+ * collapsing into one.
  */
+
 export type DiagnosticReader = () => {
   committedFrontierMs: number | null;
   anchorAudioMs: number | null;
+  nowMs: number;
 };
+
+let nextCorrelationIdValue = 1;
+export function nextCorrelationId(): number {
+  const value = nextCorrelationIdValue;
+  nextCorrelationIdValue += 1;
+  return value;
+}
 
 export type EvidenceStore = {
   readonly requests: BackendDispatchRequest[];
@@ -30,12 +44,10 @@ export type EvidenceStore = {
   readonly transitions: TransportTransition[];
   readonly errors: Array<{ readonly at: number; readonly message: string }>;
   setGetDocument(getDocument: () => MusicalDocument): void;
+  setDiagnostics(read: DiagnosticReader): void;
   recordTransition(transition: TransportTransition): void;
-  observeRevision(diagnostics: {
-    nowMs: number;
-    committedFrontierMs: number | null;
-    anchorAudioMs: number | null;
-  }): void;
+  /** Observe the currently published document for a revision change (F3). */
+  observeDocument(): void;
 };
 
 export function createEvidenceStore(): EvidenceStore {
@@ -46,23 +58,25 @@ export function createEvidenceStore(): EvidenceStore {
   const errors: Array<{ at: number; message: string }> = [];
   let getDocument: (() => MusicalDocument) | null = null;
   let lastRevision: number | null = null;
+  let readDiagnostics: DiagnosticReader = () => ({
+    committedFrontierMs: null,
+    anchorAudioMs: null,
+    nowMs: 0,
+  });
 
-  const observeRevision = (diagnostics: {
-    nowMs: number;
-    committedFrontierMs: number | null;
-    anchorAudioMs: number | null;
-  }): void => {
+  const observeDocument = (): void => {
     if (!getDocument) return;
     const revision = getDocument().revision;
     if (lastRevision !== null && revision !== lastRevision) {
+      const { committedFrontierMs, anchorAudioMs, nowMs } = readDiagnostics();
       edits.push({
         kind: 'edit',
         at: Date.now(),
         previousRevision: lastRevision,
         newRevision: revision,
-        nowMs: diagnostics.nowMs,
-        committedFrontierMs: diagnostics.committedFrontierMs,
-        anchorAudioMs: diagnostics.anchorAudioMs,
+        nowMs,
+        committedFrontierMs,
+        anchorAudioMs,
         revision,
       });
     }
@@ -77,19 +91,23 @@ export function createEvidenceStore(): EvidenceStore {
     errors,
     setGetDocument: (g) => {
       getDocument = g;
-      observeRevision({ nowMs: 0, committedFrontierMs: null, anchorAudioMs: null });
+      lastRevision = g().revision;
+    },
+    setDiagnostics: (d) => {
+      readDiagnostics = d;
     },
     recordTransition: (t) => {
       transitions.push(t);
     },
-    observeRevision,
+    observeDocument,
   };
 }
 
 /**
- * Wrap a fresh production backend and record into the shared store. The engine
- * calls this via createBackend() to get a NEW backend each time; the store
- * accumulates across instances.
+ * Wrap a fresh production backend and record schedule requests/outcomes into
+ * the shared store. The engine calls this via createBackend() to get a NEW
+ * backend each time; edit observation is NOT done here (F3: it is driven by
+ * the verification entry via observeDocument at the publication boundary).
  */
 export function createRecordingBackend(
   inner: AudioBackend,
@@ -116,8 +134,14 @@ export function createRecordingBackend(
     },
     scheduleVoice: (event: PlannedEvent, whenMs: number): ScheduleOutcome => {
       const { committedFrontierMs, anchorAudioMs } = readDiagnostics();
-      store.observeRevision({ nowMs: inner.nowMs(), committedFrontierMs, anchorAudioMs });
-      store.requests.push({ kind: 'request', at: Date.now(), event, requestedWhenMs: whenMs });
+      const correlationId = nextCorrelationId();
+      store.requests.push({
+        kind: 'request',
+        at: Date.now(),
+        event,
+        requestedWhenMs: whenMs,
+        correlationId,
+      });
       let outcome: ScheduleOutcome;
       try {
         outcome = inner.scheduleVoice(event, whenMs);
@@ -136,6 +160,7 @@ export function createRecordingBackend(
         revision: getDocument().revision,
         committedFrontierMs,
         anchorAudioMs,
+        correlationId,
       });
       return outcome;
     },

@@ -7,6 +7,7 @@ export type BackendDispatchRequest = {
   readonly at: number;
   readonly event: PlannedEvent;
   readonly requestedWhenMs: number;
+  readonly correlationId: number;
 };
 
 /** The ADAPTER OUTCOME for a request (source.start, or skipped) plus timing. */
@@ -18,6 +19,7 @@ export type AdapterOutcome = {
   readonly revision: number;
   readonly committedFrontierMs: number | null;
   readonly anchorAudioMs: number | null;
+  readonly correlationId: number;
 };
 
 /** A committed document edit observed at the committed edit boundary. */
@@ -32,10 +34,11 @@ export type RevisionEditRecord = {
   readonly revision: number;
 };
 
-/** A real transport transition (play/pause/resume/stop/dispose/snapshot). */
+/** A real transport transition (play/pause/resume/stop/dispose/snapshot) with playhead position. */
 export type TransportTransition = {
   readonly kind: 'play' | 'pause' | 'resume' | 'stop' | 'dispose' | 'snapshot';
   readonly at: number;
+  readonly positionMs: number;
   readonly snapshot?: TransportSnapshot;
 };
 
@@ -55,12 +58,16 @@ export type VerificationEvidence = {
   readonly run: {
     readonly startedAt: number;
     readonly id: string;
+    /** Sequence within an app process; increments across restart sessions (F3). */
+    readonly sequence: number;
+    /** Stable app-session id so before/after-restart exports correlate (F3). */
+    readonly sessionId: string;
   };
   readonly storage: {
     readonly before: string | null;
     readonly after: string | null;
     readonly calls: Array<{
-      readonly kind: 'save' | 'load' | 'faultOn' | 'faultOff';
+      readonly kind: 'save' | 'load' | 'faultOn' | 'faultOff' | 'faultStatus';
       readonly at: number;
       readonly ok: boolean;
       readonly detail?: string;

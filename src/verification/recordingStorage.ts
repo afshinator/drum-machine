@@ -1,118 +1,105 @@
-import { createNativeSqliteProjectStorage } from '../storage/nativeSqliteProjectStorage';
+import { NATIVE_SQLITE_DATABASE_NAME } from '../storage/nativeSqliteProjectStorage';
 import type { ProjectStoragePort } from '../storage/projectStoragePort';
-import {
-  CREATE_TABLE_SQL,
-  type FaultSqlLike,
-  installFaultTriggersSQL,
-  isFaultActive,
-  removeAnyFaultTriggers,
-} from './faultDatabase';
+import { installFaultTriggersSQL, isFaultActive, removeAnyFaultTriggers } from './faultDatabase';
+import { createPayloadRecordingStorage, type PayloadRecordingStorage } from './payloadStorage';
+import { type OpenableConnection, withIndependentConnection } from './verificationConnection';
 
 /**
  * Verification-only storage wrapper around the REAL production native SQLite
- * adapter. Isolated to the verification entry point. Supports installing a real
- * SQLite BEFORE-INSERT/UPDATE trigger that rejects the adapter's write at the
- * database level (no mock), then removing it to restore normal saving.
+ * adapter. Isolated to the verification entry point.
  *
- * F4: fault status is derived from the actual database (sqlite_master), partial
- * installation is always cleaned up, and any connection opened is closed even
- * when SQL throws. On creation we clear any leftover fault triggers so a process
- * restart mid-fault never blocks the next launch.
+ * F4: database initialization happens inside the connection cleanup boundary,
+ * the fault/verification connection is independently owned (fresh openDatabase)
+ * and uses the production database-name constant, fault status is derived from
+ * the database with errors surfaced, and partial installation is recovered.
+ * Payload exposure (F3: lastSavedPayload/lastLoadedPayload as live getters) is
+ * delegated to the pure payloadStorage module.
  */
 
-export type StorageCallRecord = {
-  readonly kind: 'save' | 'load' | 'faultOn' | 'faultOff';
+export type FaultCallRecord = {
+  readonly kind: 'faultOn' | 'faultOff' | 'faultStatus';
   readonly at: number;
   readonly ok: boolean;
   readonly detail?: string;
 };
 
-export type RecordingStorage = ProjectStoragePort & {
-  readonly calls: StorageCallRecord[];
-  readonly lastSavedPayload: string | null;
-  readonly lastLoadedPayload: string | null;
+export type RecordingStorage = PayloadRecordingStorage & {
+  readonly faultCalls: FaultCallRecord[];
   readonly enabled: () => Promise<boolean>;
   readonly enableFault: () => Promise<string | null>;
   readonly disableFault: () => Promise<string | null>;
 };
 
-type DatabaseHandle = {
-  execAsync(sql: string): Promise<void>;
-  getFirstAsync<T>(sql: string, ...params: unknown[]): Promise<T | null>;
-  closeAsync(): Promise<void>;
-};
-
-async function openHandle(): Promise<DatabaseHandle> {
+/** Independently owned verification connection backed by expo-sqlite (device). */
+async function openVerificationConnection(): Promise<OpenableConnection> {
   const sqlite = (await import('expo-sqlite')) as typeof import('expo-sqlite');
-  const db = (await sqlite.openDatabaseAsync('drum-machine.db')) as unknown as DatabaseHandle;
-  await db.execAsync(CREATE_TABLE_SQL);
-  return db;
-}
-
-async function withHandle<T>(op: (db: FaultSqlLike & DatabaseHandle) => Promise<T>): Promise<T> {
-  const db = await openHandle();
-  try {
-    return await op(db);
-  } finally {
-    await db.closeAsync();
-  }
+  const db = (await sqlite.openDatabaseAsync(
+    NATIVE_SQLITE_DATABASE_NAME,
+  )) as unknown as OpenableConnection;
+  return {
+    execAsync: (sql: string) => db.execAsync(sql),
+    getFirstAsync: <T>(sql: string, ...params: unknown[]) => db.getFirstAsync<T>(sql, ...params),
+    closeAsync: () => db.closeAsync(),
+    id: 'verification-connection',
+  };
 }
 
 export function createRecordingStorage(inner: ProjectStoragePort): RecordingStorage {
-  const calls: StorageCallRecord[] = [];
-  let lastSavedPayload: string | null = null;
-  let lastLoadedPayload: string | null = null;
-  const record = (kind: StorageCallRecord['kind'], ok: boolean, detail?: string): void => {
-    calls.push(
+  const payload = createPayloadRecordingStorage(inner);
+  const faultCalls: FaultCallRecord[] = [];
+  const recordFault = (kind: FaultCallRecord['kind'], ok: boolean, detail?: string): void => {
+    faultCalls.push(
       detail === undefined ? { kind, at: Date.now(), ok } : { kind, at: Date.now(), ok, detail },
     );
   };
 
   return {
-    calls,
-    lastSavedPayload,
-    lastLoadedPayload,
-    async enabled() {
-      return withHandle(async (db) => (await isFaultActive(db)) === true);
+    calls: payload.calls,
+    get lastSavedPayload(): string | null {
+      return payload.lastSavedPayload;
     },
-    async saveProject(serialized: string): Promise<void> {
-      try {
-        await inner.saveProject(serialized);
-        lastSavedPayload = serialized;
-        record('save', true);
-      } catch (error) {
-        record('save', false, error instanceof Error ? error.message : String(error));
-        throw error;
-      }
+    get lastLoadedPayload(): string | null {
+      return payload.lastLoadedPayload;
     },
-    async loadProject(): Promise<string | null> {
+    saveProject: payload.saveProject.bind(payload),
+    loadProject: payload.loadProject.bind(payload),
+    faultCalls,
+    async enabled(): Promise<boolean> {
       try {
-        const value = await inner.loadProject();
-        lastLoadedPayload = value;
-        record('load', true);
-        return value;
+        const active = await withIndependentConnection(
+          openVerificationConnection,
+          async (db) => (await isFaultActive(db)) === true,
+        );
+        recordFault('faultStatus', true);
+        return active;
       } catch (error) {
-        record('load', false, error instanceof Error ? error.message : String(error));
-        throw error;
+        recordFault('faultStatus', false, error instanceof Error ? error.message : String(error));
+        return false;
       }
     },
     async enableFault(): Promise<string | null> {
       try {
-        await withHandle(async (db) => db.execAsync(installFaultTriggersSQL()));
-        record('faultOn', true);
+        await withIndependentConnection(openVerificationConnection, async (db) => {
+          // Recover any partial install first, then install both triggers (F4).
+          await removeAnyFaultTriggers(db);
+          await db.execAsync(installFaultTriggersSQL());
+        });
+        recordFault('faultOn', true);
         return null;
       } catch (error) {
-        record('faultOn', false, error instanceof Error ? error.message : String(error));
+        recordFault('faultOn', false, error instanceof Error ? error.message : String(error));
         return error instanceof Error ? error.message : String(error);
       }
     },
     async disableFault(): Promise<string | null> {
       try {
-        await withHandle(async (db) => removeAnyFaultTriggers(db));
-        record('faultOff', true);
+        await withIndependentConnection(openVerificationConnection, async (db) =>
+          removeAnyFaultTriggers(db),
+        );
+        recordFault('faultOff', true);
         return null;
       } catch (error) {
-        record('faultOff', false, error instanceof Error ? error.message : String(error));
+        recordFault('faultOff', false, error instanceof Error ? error.message : String(error));
         return error instanceof Error ? error.message : String(error);
       }
     },
@@ -120,5 +107,14 @@ export function createRecordingStorage(inner: ProjectStoragePort): RecordingStor
 }
 
 export function createNativeRecordingStorage(): RecordingStorage {
-  return createRecordingStorage(createNativeSqliteProjectStorage());
+  // Lazy require so the generic wrapper stays importable without the native
+  // module in the node jest environment.
+  return createRecordingStorage(createNativeSqliteAdapter());
+}
+
+function createNativeSqliteAdapter(): ProjectStoragePort {
+  // eslint-disable-next-line @typescript-eslint/no-var-requires
+  const mod =
+    require('../storage/nativeSqliteProjectStorage') as typeof import('../storage/nativeSqliteProjectStorage');
+  return mod.createNativeSqliteProjectStorage();
 }

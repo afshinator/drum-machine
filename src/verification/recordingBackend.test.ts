@@ -88,6 +88,7 @@ function createEngineWithRecordingWrapper(
       return createRecordingBackend(inner, store, getDocument, () => ({
         committedFrontierMs: engine.getDiagnostics().committedFrontierMs,
         anchorAudioMs: engine.getDiagnostics().anchorAudioMs,
+        nowMs: engine.getPlayheadPositionMs(),
       }));
     },
     scheduler: manual.scheduler,

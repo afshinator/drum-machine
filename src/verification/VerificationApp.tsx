@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Pressable, ScrollView, Text, View } from 'react-native';
+import { Pressable, ScrollView, Share, Text, View } from 'react-native';
 import {
   DEFAULT_LOOKAHEAD_MS,
   DEFAULT_STARTUP_HEADROOM_MS,
@@ -36,7 +36,15 @@ function createRecordingTransportEngine(
     createBackend: () =>
       createRecordingBackend(createWebAudioBackend(), store, getDocument, () => {
         const d = engine.getDiagnostics();
-        return { committedFrontierMs: d.committedFrontierMs, anchorAudioMs: d.anchorAudioMs };
+        const nowMs =
+          d.anchorAudioMs !== null
+            ? d.anchorAudioMs + engine.getPlayheadPositionMs()
+            : engine.getPlayheadPositionMs();
+        return {
+          committedFrontierMs: d.committedFrontierMs,
+          anchorAudioMs: d.anchorAudioMs,
+          nowMs,
+        };
       }),
     scheduler: {
       start(intervalMs: number, callback: () => void) {
@@ -50,7 +58,20 @@ function createRecordingTransportEngine(
     getDocument,
   });
   store.setGetDocument(getDocument);
-  store.recordTransition({ kind: 'snapshot', at: Date.now(), snapshot: engine.getSnapshot() });
+  store.setDiagnostics(() => {
+    const d = engine.getDiagnostics();
+    const nowMs =
+      d.anchorAudioMs !== null
+        ? d.anchorAudioMs + engine.getPlayheadPositionMs()
+        : engine.getPlayheadPositionMs();
+    return { committedFrontierMs: d.committedFrontierMs, anchorAudioMs: d.anchorAudioMs, nowMs };
+  });
+  store.recordTransition({
+    kind: 'snapshot',
+    at: Date.now(),
+    positionMs: engine.getPlayheadPositionMs(),
+    snapshot: engine.getSnapshot(),
+  });
   return engine;
 }
 
@@ -90,41 +111,66 @@ export function VerificationApp(): React.JSX.Element {
     [evidenceStore],
   );
 
-  // Wire engine subscription to record transitions.
+  // Wire engine subscription to record transitions (with playhead position).
   useEffect(() => {
     const engine = engineRef.current;
     if (!engine) return;
     const unsub = engine.subscribeTransport((snapshot) =>
-      evidenceStore.recordTransition({ kind: 'snapshot', at: Date.now(), snapshot }),
+      evidenceStore.recordTransition({
+        kind: 'snapshot',
+        at: Date.now(),
+        positionMs: engine.getPlayheadPositionMs(),
+        snapshot,
+      }),
     );
     return () => {
       unsub();
     };
   }, [evidenceStore]);
 
-  const buildIdentity = useMemo(
-    () => ({
-      commit: 'local-verify',
-      packageName: 'com.afshin.drummachine',
-      versionName: '0.1.0',
-      platform: 'android',
-    }),
-    [],
-  );
+  // Observe the published document for revision edits at the publication
+  // boundary (F3), independent of scheduling, so each edit is a distinct record.
+  useEffect(() => {
+    const handle = setInterval(() => evidenceStore.observeDocument(), 10);
+    return () => clearInterval(handle);
+  }, [evidenceStore]);
+
+  const buildIdentity = useMemo(() => {
+    const constants = require('expo-constants').default as {
+      expoConfig?: {
+        name?: string;
+        version?: string;
+        android?: { package?: string };
+      };
+      platform?: string;
+    };
+    return {
+      commit: 'verify',
+      packageName: constants.expoConfig?.android?.package ?? 'com.afshin.drummachine',
+      versionName: constants.expoConfig?.version ?? '0.1.0',
+      platform: constants.platform ?? 'android',
+    };
+  }, []);
 
   const runId = useMemo(() => `t7a-${Date.now()}`, []);
-  const serializeEvidence = (): VerificationEvidence =>
-    createEvidenceDocument({
+  const sessionId = useMemo(() => `t7a-session-${Date.now()}`, []);
+  const sequenceRef = useRef(0);
+  const serializeEvidence = (): VerificationEvidence => {
+    sequenceRef.current += 1;
+    return createEvidenceDocument({
       store: evidenceStore,
       build: buildIdentity,
       runId,
+      sessionId,
+      sequence: sequenceRef.current,
       storage: {
         before: recordingStorage.lastLoadedPayload,
         after: recordingStorage.lastSavedPayload,
-        calls: recordingStorage.calls,
+        calls: [...recordingStorage.calls, ...recordingStorage.faultCalls],
         faultActive,
       },
     });
+  };
 
   return (
     <View style={verificationStyles.container}>
@@ -158,12 +204,19 @@ export function VerificationApp(): React.JSX.Element {
           Transitions: {evidenceStore.transitions.length} · Errors:{evidenceStore.errors.length}
         </Text>
         <Pressable
-          onPress={() => {
-            setFaultMessage(JSON.stringify(serializeEvidence(), null, 2));
-            bump((n) => n + 1);
+          onPress={async () => {
+            const evidence = serializeEvidence();
+            try {
+              await Share.share({
+                message: JSON.stringify(evidence, null, 2),
+                title: `T7A evidence ${evidence.run.id}`,
+              });
+            } catch (error) {
+              setFaultMessage(error instanceof Error ? error.message : String(error));
+            }
           }}
         >
-          <Text style={verificationStyles.serialize}>Serialize evidence</Text>
+          <Text style={verificationStyles.serialize}>Export full JSON evidence via Share</Text>
         </Pressable>
       </ScrollView>
     </View>

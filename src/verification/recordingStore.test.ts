@@ -46,7 +46,7 @@ describe('evidence recording + export mechanism (T7A F3)', () => {
       fakeBackend(clock) as Parameters<typeof createRecordingBackend>[0],
       store,
       () => doc(5),
-      () => ({ committedFrontierMs: 250, anchorAudioMs: 100 }),
+      () => ({ committedFrontierMs: 250, anchorAudioMs: 100, nowMs: 0 }),
     );
     store.setGetDocument(() => doc(5));
 
@@ -67,29 +67,38 @@ describe('evidence recording + export mechanism (T7A F3)', () => {
     });
     // Request carries the full planned event (occurrence identity).
     expect(store.requests[0]?.event).toEqual(eventFixture);
+    // Request and outcome are correlated by a shared id (F3).
+    expect(store.requests[0]?.correlationId).toBeGreaterThan(0);
+    expect(store.outcomes[0]?.correlationId).toBe(store.requests[0]?.correlationId);
   });
 
-  it('records edits at the committed edit boundary with revision delta', () => {
+  it('records edits at the committed publication boundary, one per revision change (F3)', () => {
     const store = createEvidenceStore();
     let current = doc(5);
     store.setGetDocument(() => current);
+    store.setDiagnostics(() => ({ committedFrontierMs: 1250, anchorAudioMs: 990, nowMs: 1010 }));
 
-    // Simulate an edit: revision advances from 5 to 6, at the committed edit
-    // boundary with audio-clock/frontier/anchor context (F3).
+    // First edit: revision 5 -> 6, observed via the published document.
     current = doc(6);
-    store.observeRevision({ nowMs: 1000, committedFrontierMs: 1250, anchorAudioMs: 990 });
-    store.observeRevision({ nowMs: 1000, committedFrontierMs: 1250, anchorAudioMs: 990 }); // idempotent
+    store.observeDocument();
+    // No duplicate when observed again at the same published revision.
+    store.observeDocument();
 
-    expect(store.edits).toHaveLength(1);
+    // Second edit: revision 6 -> 7 must be a SEPARATE observation (not collapsed).
+    current = doc(7);
+    store.observeDocument();
+
+    expect(store.edits).toHaveLength(2);
     expect(store.edits[0]).toMatchObject({
       kind: 'edit',
       previousRevision: 5,
       newRevision: 6,
-      nowMs: 1000,
       committedFrontierMs: 1250,
       anchorAudioMs: 990,
+      nowMs: 1010,
       revision: 6,
     });
+    expect(store.edits[1]).toMatchObject({ previousRevision: 6, newRevision: 7 });
   });
 
   it('produces a serializable evidence document with all required sections', () => {
@@ -104,6 +113,8 @@ describe('evidence recording + export mechanism (T7A F3)', () => {
         platform: 'android',
       },
       runId: 't7a-1',
+      sessionId: 'session-1',
+      sequence: 2,
       storage: {
         before: 'before-payload',
         after: 'after-payload',
