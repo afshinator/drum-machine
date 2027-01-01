@@ -1,117 +1,169 @@
-import { useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Pressable, ScrollView, Text, View } from 'react-native';
+import {
+  DEFAULT_LOOKAHEAD_MS,
+  DEFAULT_STARTUP_HEADROOM_MS,
+  DEFAULT_WAKE_INTERVAL_MS,
+} from '../audio/platformTransportEngine';
 import { createTransportEngine, type TransportEngine } from '../audio/transportEngine';
 import { createWebAudioBackend } from '../audio/webAudioBackend';
 import type { MusicalDocument } from '../music/document';
 import { PatternGrid } from '../ui/PatternGrid';
-import { createRecordingBackend, type RecordingAudioBackend } from './recordingBackend';
+import { verificationStyles } from '../ui/styles';
+import { createEvidenceDocument } from './evidenceExport';
+import type { VerificationEvidence } from './evidenceTypes';
+import {
+  createEvidenceStore,
+  createRecordingBackend,
+  type EvidenceStore,
+} from './recordingBackend';
 import { createNativeRecordingStorage, type RecordingStorage } from './recordingStorage';
 
 /**
  * Verify-only entry that renders the REAL production PatternGrid, driven by the
- * production transport engine whose audio backend is wrapped by a recording
- * proxy, and the production native SQLite adapter wrapped for observation and
- * real trigger-level fault injection. Not reachable from the production entry
- * point (index.ts / App.tsx); the production bundle never imports this module.
+ * production transport engine whose audio backend wrapper records a fresh
+ * production backend per request into a shared evidence store (F2), and the
+ * production native SQLite adapter wrapped for real trigger-level fault
+ * injection. Not reachable from the production entry point.
  */
 
 function createRecordingTransportEngine(
   getDocument: () => MusicalDocument,
-  recorder: RecordingAudioBackend,
+  store: EvidenceStore,
 ): TransportEngine {
   const engine = createTransportEngine({
-    createBackend: () => recorder,
+    // Fresh production backend per request; shared evidence store (F2).
+    createBackend: () =>
+      createRecordingBackend(createWebAudioBackend(), store, getDocument, () => {
+        const d = engine.getDiagnostics();
+        return { committedFrontierMs: d.committedFrontierMs, anchorAudioMs: d.anchorAudioMs };
+      }),
     scheduler: {
       start(intervalMs: number, callback: () => void) {
         const handle = setInterval(callback, intervalMs);
         return () => clearInterval(handle);
       },
     },
-    lookaheadMs: 250,
-    wakeIntervalMs: 50,
-    startupHeadroomMs: 100,
+    lookaheadMs: DEFAULT_LOOKAHEAD_MS,
+    wakeIntervalMs: DEFAULT_WAKE_INTERVAL_MS,
+    startupHeadroomMs: DEFAULT_STARTUP_HEADROOM_MS,
     getDocument,
   });
-  recorder.setGetDocument(getDocument);
-  recorder.setDiagnostics(() => {
-    const d = engine.getDiagnostics();
-    return { committedFrontierMs: d.committedFrontierMs, anchorAudioMs: d.anchorAudioMs };
-  });
+  store.setGetDocument(getDocument);
+  store.recordTransition({ kind: 'snapshot', at: Date.now(), snapshot: engine.getSnapshot() });
   return engine;
 }
 
 export function VerificationApp(): React.JSX.Element {
   const recordingStorage = useMemo<RecordingStorage>(() => createNativeRecordingStorage(), []);
+  const evidenceStore = useMemo<EvidenceStore>(() => createEvidenceStore(), []);
   const [faultMessage, setFaultMessage] = useState<string | null>(null);
+  const [faultActive, setFaultActive] = useState<boolean>(false);
   const [, bump] = useState(0);
+  const engineRef = useRef<TransportEngine | null>(null);
 
-  const recorderRef = useRef<RecordingAudioBackend | null>(null);
-  if (recorderRef.current === null) {
-    recorderRef.current = createRecordingBackend(createWebAudioBackend());
-  }
-  const recorder = recorderRef.current;
+  // Derive fault status from the actual database (F4).
+  useEffect(() => {
+    let cancelled = false;
+    void recordingStorage.enabled().then((active) => {
+      if (!cancelled) setFaultActive(active);
+    });
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- until stored fault status stabilizes
+  }, [recordingStorage]);
+
+  const refreshFault = async (): Promise<void> => {
+    setFaultActive(await recordingStorage.enabled());
+    bump((n) => n + 1);
+  };
 
   const createTransportEngine = useMemo(
     () =>
-      (getDocument: () => MusicalDocument): TransportEngine =>
-        createRecordingTransportEngine(getDocument, recorder),
-    [recorder],
+      (getDocument: () => MusicalDocument): TransportEngine => {
+        const engine = createRecordingTransportEngine(getDocument, evidenceStore);
+        engineRef.current = engine;
+        // Record actual transport transitions from the engine subscription.
+        return engine;
+      },
+    [evidenceStore],
   );
 
+  // Wire engine subscription to record transitions.
+  useEffect(() => {
+    const engine = engineRef.current;
+    if (!engine) return;
+    const unsub = engine.subscribeTransport((snapshot) =>
+      evidenceStore.recordTransition({ kind: 'snapshot', at: Date.now(), snapshot }),
+    );
+    return () => {
+      unsub();
+    };
+  }, [evidenceStore]);
+
+  const buildIdentity = useMemo(
+    () => ({
+      commit: 'local-verify',
+      packageName: 'com.afshin.drummachine',
+      versionName: '0.1.0',
+      platform: 'android',
+    }),
+    [],
+  );
+
+  const runId = useMemo(() => `t7a-${Date.now()}`, []);
+  const serializeEvidence = (): VerificationEvidence =>
+    createEvidenceDocument({
+      store: evidenceStore,
+      build: buildIdentity,
+      runId,
+      storage: {
+        before: recordingStorage.lastLoadedPayload,
+        after: recordingStorage.lastSavedPayload,
+        calls: recordingStorage.calls,
+        faultActive,
+      },
+    });
+
   return (
-    <View style={{ flex: 1, backgroundColor: '#1b1d23' }}>
+    <View style={verificationStyles.container}>
       <PatternGrid storage={recordingStorage} createTransportEngine={createTransportEngine} />
-      <ScrollView style={{ borderTopWidth: 1, borderTopColor: '#333', padding: 10 }}>
-        <Text style={{ color: '#e4e4e4', fontWeight: '700' }}>T7A verification panel</Text>
-        <View style={{ flexDirection: 'row', gap: 12, marginTop: 8 }}>
+      <ScrollView style={verificationStyles.panel}>
+        <Text style={verificationStyles.panelTitle}>T7A verification panel</Text>
+        <View style={verificationStyles.row}>
           <Pressable
             onPress={async () => {
               const err = await recordingStorage.enableFault();
               setFaultMessage(err);
-              bump((n) => n + 1);
+              await refreshFault();
             }}
           >
-            <Text style={{ color: '#ff6b6b' }}>Fault ON (SQLite trigger)</Text>
+            <Text style={verificationStyles.faultOnText}>Fault ON (SQLite trigger)</Text>
           </Pressable>
           <Pressable
             onPress={async () => {
               const err = await recordingStorage.disableFault();
               setFaultMessage(err);
-              bump((n) => n + 1);
+              await refreshFault();
             }}
           >
-            <Text style={{ color: '#51cf66' }}>Fault OFF</Text>
+            <Text style={verificationStyles.faultOffText}>Fault OFF</Text>
           </Pressable>
         </View>
-        {faultMessage ? (
-          <Text style={{ color: '#ff8787' }}>Fault message: {faultMessage}</Text>
-        ) : null}
-        <Text style={{ color: '#e4e4e4' }}>
-          Fault active: {recordingStorage.enabled() ? 'yes' : 'no'} · Storage calls:{' '}
-          {recordingStorage.calls.length} · Requests: {recorder.requests.length} · Outcomes:{' '}
-          {recorder.outcomes.length} · Edits: {recorder.edits.length} · Lifecycle:{' '}
-          {recorder.lifecycle.length}
+        {faultMessage ? <Text style={verificationStyles.message}>{faultMessage}</Text> : null}
+        <Text style={verificationStyles.status}>
+          Fault active: {faultActive ? 'yes' : 'no'} · Requests: {evidenceStore.requests.length} ·
+          Outcomes: {evidenceStore.outcomes.length} · Edits: {evidenceStore.edits.length} ·
+          Transitions: {evidenceStore.transitions.length} · Errors:{evidenceStore.errors.length}
         </Text>
         <Pressable
           onPress={() => {
-            const payload = JSON.stringify(
-              {
-                storageCalls: recordingStorage.calls,
-                requests: recorder.requests,
-                outcomes: recorder.outcomes,
-                edits: recorder.edits,
-                lifecycle: recorder.lifecycle,
-              },
-              null,
-              2,
-            );
-            setFaultMessage(
-              payload.length > 2000 ? `${payload.length} bytes — copy from debug/capture` : payload,
-            );
+            setFaultMessage(JSON.stringify(serializeEvidence(), null, 2));
             bump((n) => n + 1);
           }}
         >
-          <Text style={{ color: '#74c0fc' }}>Serialize evidence</Text>
+          <Text style={verificationStyles.serialize}>Serialize evidence</Text>
         </Pressable>
       </ScrollView>
     </View>
