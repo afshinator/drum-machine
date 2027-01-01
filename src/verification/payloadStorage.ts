@@ -10,6 +10,8 @@ export type StorageCallRecord = {
   readonly at: number;
   readonly ok: boolean;
   readonly detail?: string;
+  /** The payload involved (attempted save, or loaded/reopened payload). */
+  readonly payload?: string;
 };
 
 export type PayloadRecordingStorage = ProjectStoragePort & {
@@ -34,13 +36,15 @@ export function createPayloadRecordingStorage(inner: ProjectStoragePort): Payloa
       try {
         await inner.saveProject(serialized);
         lastSavedPayloadValue = serialized;
-        calls.push({ kind: 'save', at: Date.now(), ok: true });
+        calls.push({ kind: 'save', at: Date.now(), ok: true, payload: serialized });
       } catch (error) {
+        // A failed attempt carries the payload it tried and ok:false (F3.3).
         calls.push({
           kind: 'save',
           at: Date.now(),
           ok: false,
           detail: error instanceof Error ? error.message : String(error),
+          payload: serialized,
         });
         throw error;
       }
@@ -49,7 +53,7 @@ export function createPayloadRecordingStorage(inner: ProjectStoragePort): Payloa
       try {
         const value = await inner.loadProject();
         lastLoadedPayloadValue = value;
-        calls.push({ kind: 'load', at: Date.now(), ok: true });
+        calls.push({ kind: 'load', at: Date.now(), ok: true, payload: value ?? '' });
         return value;
       } catch (error) {
         calls.push({

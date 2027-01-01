@@ -46,7 +46,7 @@ describe('evidence recording + export mechanism (T7A F3)', () => {
       fakeBackend(clock) as Parameters<typeof createRecordingBackend>[0],
       store,
       () => doc(5),
-      () => ({ committedFrontierMs: 250, anchorAudioMs: 100, nowMs: 0 }),
+      () => ({ committedFrontierMs: 250, anchorAudioMs: 100, playheadMs: 0 }),
     );
     store.setGetDocument(() => doc(5));
 
@@ -72,33 +72,42 @@ describe('evidence recording + export mechanism (T7A F3)', () => {
     expect(store.outcomes[0]?.correlationId).toBe(store.requests[0]?.correlationId);
   });
 
-  it('records edits at the committed publication boundary, one per revision change (F3)', () => {
+  it('observes edits at the transport document-publication boundary via the wrapped getDocument (F3.1)', () => {
     const store = createEvidenceStore();
     let current = doc(5);
-    store.setGetDocument(() => current);
-    store.setDiagnostics(() => ({ committedFrontierMs: 1250, anchorAudioMs: 990, nowMs: 1010 }));
+    store.setDiagnostics(() => ({
+      committedFrontierMs: 1250,
+      anchorAudioMs: 990,
+      playheadMs: 1010,
+    }));
+    // The wrapped getDocument is what the transport calls (integration seam).
+    const observed = store.setGetDocument(() => current);
 
-    // First edit: revision 5 -> 6, observed via the published document.
+    // Initial publication is a LOAD, not an edit.
+    expect(store.edits).toHaveLength(1);
+    expect(store.edits[0]).toMatchObject({ kind: 'load', revision: 5 });
+
+    // First edit: revision 5 -> 6, observed when the transport reads the doc.
     current = doc(6);
-    store.observeDocument();
-    // No duplicate when observed again at the same published revision.
-    store.observeDocument();
+    observed();
+    observed(); // reading the same published doc again is not a new edit
 
-    // Second edit: revision 6 -> 7 must be a SEPARATE observation (not collapsed).
+    // Second edit: revision 6 -> 7, a SEPARATE observation via the seam.
     current = doc(7);
-    store.observeDocument();
+    observed();
 
-    expect(store.edits).toHaveLength(2);
-    expect(store.edits[0]).toMatchObject({
+    const edits = store.edits.filter((e) => e.kind === 'edit');
+    expect(edits).toHaveLength(2);
+    expect(edits[0]).toMatchObject({
       kind: 'edit',
       previousRevision: 5,
       newRevision: 6,
       committedFrontierMs: 1250,
       anchorAudioMs: 990,
-      nowMs: 1010,
+      playheadMs: 1010,
       revision: 6,
     });
-    expect(store.edits[1]).toMatchObject({ previousRevision: 6, newRevision: 7 });
+    expect(edits[1]).toMatchObject({ previousRevision: 6, newRevision: 7 });
   });
 
   it('produces a serializable evidence document with all required sections', () => {
@@ -113,13 +122,13 @@ describe('evidence recording + export mechanism (T7A F3)', () => {
         platform: 'android',
       },
       runId: 't7a-1',
-      sessionId: 'session-1',
-      sequence: 2,
+      runStartedAt: 1000,
+      phaseId: 't7a-phase',
       storage: {
         before: 'before-payload',
         after: 'after-payload',
         calls: [{ kind: 'save', at: 1, ok: true }],
-        faultActive: false,
+        faultActive: 'off',
       },
     });
     const parsed: unknown = JSON.parse(JSON.stringify(evidence));
@@ -131,5 +140,38 @@ describe('evidence recording + export mechanism (T7A F3)', () => {
     expect((obj.audio as Record<string, unknown>).requests).toBeDefined();
     expect((obj.audio as Record<string, unknown>).outcomes).toBeDefined();
     expect((obj.audio as Record<string, unknown>).edits).toBeDefined();
+  });
+
+  it('correlates a scheduling error with its request (F3.3)', () => {
+    const clock: Clock = { value: 0 };
+    const store = createEvidenceStore();
+    const failing = {
+      prepare: () => {},
+      nowMs: () => clock.value,
+      resume: async () => {},
+      close: async () => {},
+      scheduleVoice: () => {
+        throw new Error('adapter boom');
+      },
+      stopAllVoices: () => {},
+    };
+    const backend = createRecordingBackend(
+      failing as Parameters<typeof createRecordingBackend>[0],
+      store,
+      () => doc(5),
+      () => ({ committedFrontierMs: null, anchorAudioMs: null, playheadMs: 0 }),
+    );
+    store.setGetDocument(() => doc(5));
+
+    expect(() => backend.scheduleVoice(eventFixture, 100)).toThrow('adapter boom');
+
+    expect(store.requests).toHaveLength(1);
+    expect(store.requests[0]?.correlationId).toBeGreaterThan(0);
+    // A failed schedule correlates its error to the request (F3.3).
+    expect(store.errors).toHaveLength(1);
+    expect(store.errors[0]).toMatchObject({ message: 'adapter boom' });
+    expect(store.errors[0]?.correlationId).toBe(store.requests[0]?.correlationId);
+    // No outcome is recorded for a throwing schedule.
+    expect(store.outcomes).toHaveLength(0);
   });
 });

@@ -22,13 +22,14 @@ export type AdapterOutcome = {
   readonly correlationId: number;
 };
 
-/** A committed document edit observed at the committed edit boundary. */
+/** A published document state observed at the transport's publication boundary. */
 export type RevisionEditRecord = {
-  readonly kind: 'edit';
+  readonly kind: 'edit' | 'load';
   readonly at: number;
   readonly previousRevision: number;
   readonly newRevision: number;
-  readonly nowMs: number;
+  /** Transport playhead position at observation (NOT audio-clock). */
+  readonly playheadMs: number;
   readonly committedFrontierMs: number | null;
   readonly anchorAudioMs: number | null;
   readonly revision: number;
@@ -58,10 +59,8 @@ export type VerificationEvidence = {
   readonly run: {
     readonly startedAt: number;
     readonly id: string;
-    /** Sequence within an app process; increments across restart sessions (F3). */
-    readonly sequence: number;
-    /** Stable app-session id so before/after-restart exports correlate (F3). */
-    readonly sessionId: string;
+    /** Stable common test-run/phase id so before/after-restart exports correlate. */
+    readonly phaseId: string;
   };
   readonly storage: {
     readonly before: string | null;
@@ -72,13 +71,17 @@ export type VerificationEvidence = {
       readonly ok: boolean;
       readonly detail?: string;
     }>;
-    readonly faultActive: boolean;
+    readonly faultActive: 'on' | 'off' | 'unknown';
   };
   readonly audio: {
     readonly requests: BackendDispatchRequest[];
     readonly outcomes: AdapterOutcome[];
     readonly edits: RevisionEditRecord[];
     readonly transitions: TransportTransition[];
-    readonly errors: Array<{ readonly at: number; readonly message: string }>;
+    readonly errors: Array<{
+      readonly at: number;
+      readonly message: string;
+      readonly correlationId?: number;
+    }>;
   };
 };

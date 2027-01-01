@@ -31,19 +31,17 @@ function createRecordingTransportEngine(
   getDocument: () => MusicalDocument,
   store: EvidenceStore,
 ): TransportEngine {
+  // Wrap the raw getDocument so the transport's own reads observe publication.
+  const observedGetDocument = store.setGetDocument(getDocument);
   const engine = createTransportEngine({
     // Fresh production backend per request; shared evidence store (F2).
     createBackend: () =>
-      createRecordingBackend(createWebAudioBackend(), store, getDocument, () => {
+      createRecordingBackend(createWebAudioBackend(), store, observedGetDocument, () => {
         const d = engine.getDiagnostics();
-        const nowMs =
-          d.anchorAudioMs !== null
-            ? d.anchorAudioMs + engine.getPlayheadPositionMs()
-            : engine.getPlayheadPositionMs();
         return {
           committedFrontierMs: d.committedFrontierMs,
           anchorAudioMs: d.anchorAudioMs,
-          nowMs,
+          playheadMs: engine.getPlayheadPositionMs(),
         };
       }),
     scheduler: {
@@ -55,16 +53,15 @@ function createRecordingTransportEngine(
     lookaheadMs: DEFAULT_LOOKAHEAD_MS,
     wakeIntervalMs: DEFAULT_WAKE_INTERVAL_MS,
     startupHeadroomMs: DEFAULT_STARTUP_HEADROOM_MS,
-    getDocument,
+    getDocument: observedGetDocument,
   });
-  store.setGetDocument(getDocument);
   store.setDiagnostics(() => {
     const d = engine.getDiagnostics();
-    const nowMs =
-      d.anchorAudioMs !== null
-        ? d.anchorAudioMs + engine.getPlayheadPositionMs()
-        : engine.getPlayheadPositionMs();
-    return { committedFrontierMs: d.committedFrontierMs, anchorAudioMs: d.anchorAudioMs, nowMs };
+    return {
+      committedFrontierMs: d.committedFrontierMs,
+      anchorAudioMs: d.anchorAudioMs,
+      playheadMs: engine.getPlayheadPositionMs(),
+    };
   });
   store.recordTransition({
     kind: 'snapshot',
@@ -79,7 +76,7 @@ export function VerificationApp(): React.JSX.Element {
   const recordingStorage = useMemo<RecordingStorage>(() => createNativeRecordingStorage(), []);
   const evidenceStore = useMemo<EvidenceStore>(() => createEvidenceStore(), []);
   const [faultMessage, setFaultMessage] = useState<string | null>(null);
-  const [faultActive, setFaultActive] = useState<boolean>(false);
+  const [faultActive, setFaultActive] = useState<'on' | 'off' | 'unknown'>('unknown');
   const [, bump] = useState(0);
   const engineRef = useRef<TransportEngine | null>(null);
 
@@ -128,13 +125,6 @@ export function VerificationApp(): React.JSX.Element {
     };
   }, [evidenceStore]);
 
-  // Observe the published document for revision edits at the publication
-  // boundary (F3), independent of scheduling, so each edit is a distinct record.
-  useEffect(() => {
-    const handle = setInterval(() => evidenceStore.observeDocument(), 10);
-    return () => clearInterval(handle);
-  }, [evidenceStore]);
-
   const buildIdentity = useMemo(() => {
     const constants = require('expo-constants').default as {
       expoConfig?: {
@@ -144,25 +134,30 @@ export function VerificationApp(): React.JSX.Element {
       };
       platform?: string;
     };
+    // Exact build SHA is inlined at build time (EXPO_PUBLIC_T7A_BUILD_COMMIT)
+    // and recorded by the export/verify workflow; never fabricated here.
+    const commit = process.env.EXPO_PUBLIC_T7A_BUILD_COMMIT ?? '';
     return {
-      commit: 'verify',
+      commit,
       packageName: constants.expoConfig?.android?.package ?? 'com.afshin.drummachine',
       versionName: constants.expoConfig?.version ?? '0.1.0',
       platform: constants.platform ?? 'android',
-    };
+    } as { commit: string; packageName: string; versionName: string; platform: string };
   }, []);
 
-  const runId = useMemo(() => `t7a-${Date.now()}`, []);
-  const sessionId = useMemo(() => `t7a-session-${Date.now()}`, []);
-  const sequenceRef = useRef(0);
-  const serializeEvidence = (): VerificationEvidence => {
-    sequenceRef.current += 1;
-    return createEvidenceDocument({
+  const runRef = useMemo(() => ({ id: `t7a-${Date.now()}` }), []);
+  // Constant across exports; captured once at mount (F3.2).
+  const runStartedAt = useMemo(() => Date.now(), []);
+  // Stable, externally documented common test-run/phase id (F3.2), injected at
+  // build time via EXPO_PUBLIC_T7A_PHASE; before/after-restart exports share it.
+  const phaseId = process.env.EXPO_PUBLIC_T7A_PHASE ?? 't7a-phase';
+  const serializeEvidence = (): VerificationEvidence =>
+    createEvidenceDocument({
       store: evidenceStore,
       build: buildIdentity,
-      runId,
-      sessionId,
-      sequence: sequenceRef.current,
+      runId: runRef.id,
+      runStartedAt,
+      phaseId,
       storage: {
         before: recordingStorage.lastLoadedPayload,
         after: recordingStorage.lastSavedPayload,
@@ -170,7 +165,6 @@ export function VerificationApp(): React.JSX.Element {
         faultActive,
       },
     });
-  };
 
   return (
     <View style={verificationStyles.container}>
@@ -199,9 +193,10 @@ export function VerificationApp(): React.JSX.Element {
         </View>
         {faultMessage ? <Text style={verificationStyles.message}>{faultMessage}</Text> : null}
         <Text style={verificationStyles.status}>
-          Fault active: {faultActive ? 'yes' : 'no'} · Requests: {evidenceStore.requests.length} ·
-          Outcomes: {evidenceStore.outcomes.length} · Edits: {evidenceStore.edits.length} ·
-          Transitions: {evidenceStore.transitions.length} · Errors:{evidenceStore.errors.length}
+          Fault active: {faultActive === 'on' ? 'yes' : faultActive === 'off' ? 'no' : 'unknown'} ·
+          Requests: {evidenceStore.requests.length} · Outcomes: {evidenceStore.outcomes.length} ·
+          Edits: {evidenceStore.edits.length} · Transitions: {evidenceStore.transitions.length} ·
+          Errors:{evidenceStore.errors.length}
         </Text>
         <Pressable
           onPress={async () => {

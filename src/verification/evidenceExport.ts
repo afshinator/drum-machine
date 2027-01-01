@@ -4,8 +4,12 @@ import type { EvidenceStore } from './recordingBackend';
 /**
  * Builds the full T7A verification evidence document from the shared store +
  * storage payloads. Shared so the serialization path is exercised by tests.
- * Includes build/run identity, a session id for before/after-restart
- * association, and an export sequence number (F3).
+ *
+ * F3.2 identity: `runStartedAt` is supplied once (constant across exports, not
+ * recomputed per export); `phaseId` is a stable, externally documented common
+ * test-run id so before/after-restart exports correlate without a new
+ * persistence subsystem. `build.commit` is the exact build SHA, documented by
+ * the operator/build workflow (not fabricated at runtime).
  */
 
 export type EvidenceResource = {
@@ -22,8 +26,8 @@ export function createEvidenceDocument(opts: {
   readonly store: EvidenceStore;
   readonly build: EvidenceResource;
   readonly runId: string;
-  readonly sessionId: string;
-  readonly sequence: number;
+  readonly runStartedAt: number;
+  readonly phaseId: string;
   readonly storage: {
     readonly before: string | null;
     readonly after: string | null;
@@ -33,19 +37,14 @@ export function createEvidenceDocument(opts: {
       readonly ok: boolean;
       readonly detail?: string;
     }>;
-    readonly faultActive: boolean;
+    readonly faultActive: 'on' | 'off' | 'unknown';
   };
 }): VerificationEvidence {
   return {
     schema: 't7a-verification-evidence',
     schemaVersion: 1,
     build: opts.build,
-    run: {
-      startedAt: Date.now(),
-      id: opts.runId,
-      sequence: opts.sequence,
-      sessionId: opts.sessionId,
-    },
+    run: { startedAt: opts.runStartedAt, id: opts.runId, phaseId: opts.phaseId },
     storage: opts.storage,
     audio: {
       requests: opts.store.requests,

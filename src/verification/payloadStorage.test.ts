@@ -36,7 +36,12 @@ describe('payload recording storage (T7A F3)', () => {
     const storage = createPayloadRecordingStorage(new FailingStorage());
     await expect(storage.saveProject('{"revision":9}')).rejects.toThrow('quota exceeded');
     expect(storage.lastSavedPayload).toBeNull();
-    expect(storage.calls.at(-1)).toMatchObject({ kind: 'save', ok: false });
+    // A failed attempt is identifiable: ok:false + the attempted payload (F3.3).
+    expect(storage.calls.at(-1)).toMatchObject({
+      kind: 'save',
+      ok: false,
+      payload: '{"revision":9}',
+    });
   });
 
   it('remains a live getter after further operations (regression for F3)', async () => {

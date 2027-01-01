@@ -17,17 +17,19 @@ import type {
  * backend instance wraps a fresh production backend and appends to a SHARED
  * evidence store (F2).
  *
- * F3: document revision edits are observed at the actual publication boundary
- * by an explicit observeDocument() call (driven by the verification entry, not
- * from within scheduleVoice), so two edits are recorded as two distinct
- * observations with their own timestamps and transport context rather than
- * collapsing into one.
+ * F3.1: document revision edits are observed at the actual document
+ * publication boundary USED BY THE TRANSPORT: the getDocument provider is
+ * wrapped so each transport read of the published document records any
+ * revision change with the actual clock/frontier/anchor. No separate poller
+ * claims exact publication. Initial document loading is distinguished from
+ * editing by a 'load' observation.
  */
 
 export type DiagnosticReader = () => {
   committedFrontierMs: number | null;
   anchorAudioMs: number | null;
-  nowMs: number;
+  /** Transport playhead position (NOT audio-clock) at observation. */
+  playheadMs: number;
 };
 
 let nextCorrelationIdValue = 1;
@@ -42,12 +44,17 @@ export type EvidenceStore = {
   readonly outcomes: AdapterOutcome[];
   readonly edits: RevisionEditRecord[];
   readonly transitions: TransportTransition[];
-  readonly errors: Array<{ readonly at: number; readonly message: string }>;
-  setGetDocument(getDocument: () => MusicalDocument): void;
+  readonly errors: Array<{
+    readonly at: number;
+    readonly message: string;
+    readonly correlationId?: number;
+  }>;
+  /** Register the raw getDocument; returns a WRAPPED getDocument that observes. */
+  setGetDocument(getDocument: () => MusicalDocument): () => MusicalDocument;
   setDiagnostics(read: DiagnosticReader): void;
   recordTransition(transition: TransportTransition): void;
-  /** Observe the currently published document for a revision change (F3). */
-  observeDocument(): void;
+  /** The observed (wrapped) getDocument, for wiring into the transport. */
+  readonly observedGetDocument: () => MusicalDocument;
 };
 
 export function createEvidenceStore(): EvidenceStore {
@@ -55,33 +62,44 @@ export function createEvidenceStore(): EvidenceStore {
   const outcomes: AdapterOutcome[] = [];
   const edits: RevisionEditRecord[] = [];
   const transitions: TransportTransition[] = [];
-  const errors: Array<{ at: number; message: string }> = [];
-  let getDocument: (() => MusicalDocument) | null = null;
+  const errors: Array<{ at: number; message: string; correlationId?: number }> = [];
+  let rawGetDocument: (() => MusicalDocument) | null = null;
   let lastRevision: number | null = null;
+  let firstRead = true;
   let readDiagnostics: DiagnosticReader = () => ({
     committedFrontierMs: null,
     anchorAudioMs: null,
-    nowMs: 0,
+    playheadMs: 0,
   });
 
-  const observeDocument = (): void => {
-    if (!getDocument) return;
-    const revision = getDocument().revision;
-    if (lastRevision !== null && revision !== lastRevision) {
-      const { committedFrontierMs, anchorAudioMs, nowMs } = readDiagnostics();
-      edits.push({
-        kind: 'edit',
-        at: Date.now(),
-        previousRevision: lastRevision,
-        newRevision: revision,
-        nowMs,
-        committedFrontierMs,
-        anchorAudioMs,
-        revision,
-      });
-    }
+  const recordPublish = (revision: number, previous: number | null): void => {
+    const { committedFrontierMs, anchorAudioMs, playheadMs } = readDiagnostics();
+    edits.push({
+      kind: firstRead ? 'load' : 'edit',
+      at: Date.now(),
+      previousRevision: previous ?? 0,
+      newRevision: revision,
+      playheadMs,
+      committedFrontierMs,
+      anchorAudioMs,
+      revision,
+    });
+    firstRead = false;
     lastRevision = revision;
   };
+
+  const wrap =
+    (getDocument: () => MusicalDocument): (() => MusicalDocument) =>
+    () => {
+      const doc = getDocument();
+      const revision = doc.revision;
+      if (lastRevision === null) {
+        recordPublish(revision, null);
+      } else if (revision !== lastRevision) {
+        recordPublish(revision, lastRevision);
+      }
+      return doc;
+    };
 
   return {
     requests,
@@ -89,9 +107,15 @@ export function createEvidenceStore(): EvidenceStore {
     edits,
     transitions,
     errors,
+    get observedGetDocument(): () => MusicalDocument {
+      if (!rawGetDocument) throw new Error('setGetDocument must be called first');
+      return wrap(rawGetDocument);
+    },
     setGetDocument: (g) => {
-      getDocument = g;
-      lastRevision = g().revision;
+      rawGetDocument = g;
+      const w = wrap(g);
+      w(); // observe the initial published document (load)
+      return w;
     },
     setDiagnostics: (d) => {
       readDiagnostics = d;
@@ -99,15 +123,14 @@ export function createEvidenceStore(): EvidenceStore {
     recordTransition: (t) => {
       transitions.push(t);
     },
-    observeDocument,
   };
 }
 
 /**
  * Wrap a fresh production backend and record schedule requests/outcomes into
  * the shared store. The engine calls this via createBackend() to get a NEW
- * backend each time; edit observation is NOT done here (F3: it is driven by
- * the verification entry via observeDocument at the publication boundary).
+ * backend each time; document edit observation is handled by the wrapped
+ * getDocument seam (F3.1), not here.
  */
 export function createRecordingBackend(
   inner: AudioBackend,
@@ -146,9 +169,11 @@ export function createRecordingBackend(
       try {
         outcome = inner.scheduleVoice(event, whenMs);
       } catch (error) {
+        // Correlate a scheduling error with its request (F3.3).
         store.errors.push({
           at: Date.now(),
           message: error instanceof Error ? error.message : String(error),
+          correlationId,
         });
         throw error;
       }
