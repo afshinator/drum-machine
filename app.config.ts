@@ -13,6 +13,11 @@ const config: ExpoConfig = {
     package: 'com.afshin.drummachine',
   },
   owner: 'afshinator',
+  extra: {
+    eas: {
+      projectId: '4d6704ab-3bd0-48a3-9e0b-8220816c3d03',
+    },
+  },
   web: { bundler: 'metro', output: 'single' },
   ...(basePath === '/' ? {} : { experiments: { baseUrl: basePath } }),
 };
