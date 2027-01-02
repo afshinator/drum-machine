@@ -116,7 +116,6 @@ describe('recording harness preserves production backend semantics (F2)', () => 
       },
       fixtureDocument,
     );
-    store.setGetDocument(fixtureDocument);
 
     await engine.play();
 
@@ -138,7 +137,6 @@ describe('recording harness preserves production backend semantics (F2)', () => 
       () => new FakeBackend(clock),
       fixtureDocument,
     );
-    store.setGetDocument(fixtureDocument);
 
     await engine.play();
     expect(created).toHaveLength(1);

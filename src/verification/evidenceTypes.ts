@@ -1,4 +1,5 @@
 import type { ScheduleOutcome, TransportSnapshot } from '../audio/audioBackend';
+import type { MusicalDocument } from '../music/document';
 import type { PlannedEvent } from '../planner/planner';
 
 /** A scheduling REQUEST issued by the transport engine to the audio backend. */
@@ -22,7 +23,7 @@ export type AdapterOutcome = {
   readonly correlationId: number;
 };
 
-/** A published document state observed at the transport's publication boundary. */
+/** A published document state observed at the committed publication boundary. */
 export type RevisionEditRecord = {
   readonly kind: 'edit' | 'load';
   readonly at: number;
@@ -33,6 +34,8 @@ export type RevisionEditRecord = {
   readonly committedFrontierMs: number | null;
   readonly anchorAudioMs: number | null;
   readonly revision: number;
+  /** The published MusicalDocument identity (changed hits, meter, revision). */
+  readonly document: MusicalDocument;
 };
 
 /** A real transport transition (play/pause/resume/stop/dispose/snapshot) with playhead position. */

@@ -31,12 +31,10 @@ function createRecordingTransportEngine(
   getDocument: () => MusicalDocument,
   store: EvidenceStore,
 ): TransportEngine {
-  // Wrap the raw getDocument so the transport's own reads observe publication.
-  const observedGetDocument = store.setGetDocument(getDocument);
   const engine = createTransportEngine({
     // Fresh production backend per request; shared evidence store (F2).
     createBackend: () =>
-      createRecordingBackend(createWebAudioBackend(), store, observedGetDocument, () => {
+      createRecordingBackend(createWebAudioBackend(), store, getDocument, () => {
         const d = engine.getDiagnostics();
         return {
           committedFrontierMs: d.committedFrontierMs,
@@ -53,7 +51,7 @@ function createRecordingTransportEngine(
     lookaheadMs: DEFAULT_LOOKAHEAD_MS,
     wakeIntervalMs: DEFAULT_WAKE_INTERVAL_MS,
     startupHeadroomMs: DEFAULT_STARTUP_HEADROOM_MS,
-    getDocument: observedGetDocument,
+    getDocument,
   });
   store.setDiagnostics(() => {
     const d = engine.getDiagnostics();
@@ -96,6 +94,12 @@ export function VerificationApp(): React.JSX.Element {
     setFaultActive(await recordingStorage.enabled());
     bump((n) => n + 1);
   };
+
+  const onDocumentPublished = useMemo(
+    () => (document: MusicalDocument, source: 'load' | 'edit') =>
+      evidenceStore.recordDocumentPublication(document, source),
+    [evidenceStore],
+  );
 
   const createTransportEngine = useMemo(
     () =>
@@ -168,7 +172,11 @@ export function VerificationApp(): React.JSX.Element {
 
   return (
     <View style={verificationStyles.container}>
-      <PatternGrid storage={recordingStorage} createTransportEngine={createTransportEngine} />
+      <PatternGrid
+        storage={recordingStorage}
+        createTransportEngine={createTransportEngine}
+        onDocumentPublished={onDocumentPublished}
+      />
       <ScrollView style={verificationStyles.panel}>
         <Text style={verificationStyles.panelTitle}>T7A verification panel</Text>
         <View style={verificationStyles.row}>

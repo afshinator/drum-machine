@@ -48,7 +48,6 @@ describe('evidence recording + export mechanism (T7A F3)', () => {
       () => doc(5),
       () => ({ committedFrontierMs: 250, anchorAudioMs: 100, playheadMs: 0 }),
     );
-    store.setGetDocument(() => doc(5));
 
     const outcome = backend.scheduleVoice(eventFixture, 100);
 
@@ -72,47 +71,35 @@ describe('evidence recording + export mechanism (T7A F3)', () => {
     expect(store.outcomes[0]?.correlationId).toBe(store.requests[0]?.correlationId);
   });
 
-  it('observes edits at the transport document-publication boundary via the wrapped getDocument (F3.1)', () => {
+  it('records published document observations via the publication seam (F3.1 unit)', () => {
     const store = createEvidenceStore();
-    let current = doc(5);
     store.setDiagnostics(() => ({
       committedFrontierMs: 1250,
       anchorAudioMs: 990,
       playheadMs: 1010,
     }));
-    // The wrapped getDocument is what the transport calls (integration seam).
-    const observed = store.setGetDocument(() => current);
 
-    // Initial publication is a LOAD, not an edit.
-    expect(store.edits).toHaveLength(1);
+    // Two distinct published revisions before any transport read must both be
+    // recorded (F3.1). The seam records each publication as it happens.
+    store.recordDocumentPublication(doc(5), 'load');
+    store.recordDocumentPublication(doc(6), 'edit');
+    store.recordDocumentPublication(doc(7), 'edit');
+
+    expect(store.edits).toHaveLength(3);
     expect(store.edits[0]).toMatchObject({ kind: 'load', revision: 5 });
-
-    // First edit: revision 5 -> 6, observed when the transport reads the doc.
-    current = doc(6);
-    observed();
-    observed(); // reading the same published doc again is not a new edit
-
-    // Second edit: revision 6 -> 7, a SEPARATE observation via the seam.
-    current = doc(7);
-    observed();
-
-    const edits = store.edits.filter((e) => e.kind === 'edit');
-    expect(edits).toHaveLength(2);
-    expect(edits[0]).toMatchObject({
-      kind: 'edit',
-      previousRevision: 5,
-      newRevision: 6,
+    expect(store.edits[1]).toMatchObject({ kind: 'edit', revision: 6 });
+    expect(store.edits[2]).toMatchObject({ kind: 'edit', revision: 7 });
+    // Each records the full published document identity (F3.1).
+    expect(store.edits[1]?.document.revision).toBe(6);
+    expect(store.edits[1]).toMatchObject({
       committedFrontierMs: 1250,
       anchorAudioMs: 990,
       playheadMs: 1010,
-      revision: 6,
     });
-    expect(edits[1]).toMatchObject({ previousRevision: 6, newRevision: 7 });
   });
 
   it('produces a serializable evidence document with all required sections', () => {
     const store = createEvidenceStore();
-    store.setGetDocument(() => doc(4));
     const evidence = createEvidenceDocument({
       store,
       build: {
@@ -161,7 +148,6 @@ describe('evidence recording + export mechanism (T7A F3)', () => {
       () => doc(5),
       () => ({ committedFrontierMs: null, anchorAudioMs: null, playheadMs: 0 }),
     );
-    store.setGetDocument(() => doc(5));
 
     expect(() => backend.scheduleVoice(eventFixture, 100)).toThrow('adapter boom');
 

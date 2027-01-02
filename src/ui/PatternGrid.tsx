@@ -31,6 +31,12 @@ type PersistenceStatus =
 type PatternGridProps = {
   readonly storage: ProjectStoragePort;
   readonly createTransportEngine?: (getDocument: () => MusicalDocument) => TransportEngine;
+  /**
+   * Optional committed-document publication observer (T7A verification).
+   * Invoked after the published document commits to the transport source, with
+   * the source (load vs edit). Absent in the normal app => no behavior change.
+   */
+  readonly onDocumentPublished?: (document: MusicalDocument, source: 'load' | 'edit') => void;
 };
 
 function formatLength(beats: Rational): string {
@@ -41,10 +47,16 @@ function formatLength(beats: Rational): string {
 export function PatternGrid({
   storage,
   createTransportEngine = createPlatformTransportEngine,
+  onDocumentPublished,
 }: PatternGridProps) {
   const [editor, setEditor] = useState<EditorState>(() => createEditorState());
   const documentRef = useRef<MusicalDocument>(editor.document);
   documentRef.current = editor.document;
+  // Chronological committed editor mirror used to record each edit's resulting
+  // document at the command boundary (F3.1), robust to React batching and NOT
+  // written during render (avoids speculative-render side effects). Advanced
+  // eagerly per applied edit/load; the transport still reads documentRef.current.
+  const editorRef = useRef<EditorState>(editor);
   const [transport] = useState<TransportEngine>(() =>
     createTransportEngine(() => documentRef.current),
   );
@@ -72,7 +84,15 @@ export function PatternGrid({
     void loadProject(storage).then((result) => {
       if (cancelled) return;
       if (result.ok) {
-        if (result.document) setEditor(createEditorState(result.document));
+        if (result.document) {
+          const loaded = createEditorState(result.document);
+          editorRef.current = loaded;
+          onDocumentPublished?.(loaded.document, 'load');
+          setEditor(loaded);
+        } else {
+          // Empty/new project: publish the initial document as a LOAD.
+          onDocumentPublished?.(editorRef.current.document, 'load');
+        }
         setLoadFailed(false);
         setReplaceConfirmationOpen(false);
         setStatus({ kind: 'idle' });
@@ -85,7 +105,7 @@ export function PatternGrid({
     return () => {
       cancelled = true;
     };
-  }, [storage]);
+  }, [storage, onDocumentPublished]);
 
   const grid = projectGrid(editor.document);
   const interactionBlocked = !loadSettled || saving;
@@ -120,20 +140,31 @@ export function PatternGrid({
 
   const toggleHit = (trackId: TrackId, position: Rational) => {
     if (!loadSettled || savingRef.current) return;
-    setEditor((current) => {
-      const result = applyCommand(current, { type: 'toggleHit', trackId, position });
-      return result.ok ? result.state : current;
-    });
+    const result = applyCommand(editorRef.current, { type: 'toggleHit', trackId, position });
+    if (!result.ok) {
+      setEditor(editorRef.current);
+      return;
+    }
+    const next = result.state;
+    editorRef.current = next;
+    onDocumentPublished?.(next.document, 'edit');
+    setEditor(next);
   };
 
   const handleUndo = () => {
     if (!loadSettled || savingRef.current) return;
-    setEditor((current) => undo(current));
+    const next = undo(editorRef.current);
+    editorRef.current = next;
+    onDocumentPublished?.(next.document, 'edit');
+    setEditor(next);
   };
 
   const handleRedo = () => {
     if (!loadSettled || savingRef.current) return;
-    setEditor((current) => redo(current));
+    const next = redo(editorRef.current);
+    editorRef.current = next;
+    onDocumentPublished?.(next.document, 'edit');
+    setEditor(next);
   };
 
   const runSave = async (allowOverwrite: boolean) => {
