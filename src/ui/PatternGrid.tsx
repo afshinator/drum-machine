@@ -50,15 +50,14 @@ export function PatternGrid({
   onDocumentPublished,
 }: PatternGridProps) {
   const [editor, setEditor] = useState<EditorState>(() => createEditorState());
-  const documentRef = useRef<MusicalDocument>(editor.document);
-  documentRef.current = editor.document;
-  // Chronological committed editor mirror used to record each edit's resulting
-  // document at the command boundary (F3.1), robust to React batching and NOT
-  // written during render (avoids speculative-render side effects). Advanced
-  // eagerly per applied edit/load; the transport still reads documentRef.current.
+  // Chronological committed editor mirror used as the transport's authoritative
+  // document provider and to record each edit's resulting document at the
+  // command boundary (F3.1). Robust to React batching and NOT written during
+  // render (avoids speculative-render side effects); advanced eagerly per
+  // applied edit/load.
   const editorRef = useRef<EditorState>(editor);
   const [transport] = useState<TransportEngine>(() =>
-    createTransportEngine(() => documentRef.current),
+    createTransportEngine(() => editorRef.current.document),
   );
   const [transportSnapshot, setTransportSnapshot] = useState<TransportSnapshot>(() =>
     transport.getSnapshot(),

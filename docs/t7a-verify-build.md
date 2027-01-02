@@ -2,32 +2,62 @@
 
 The verification app reads two build-time identifiers at runtime (in
 `src/verification/VerificationApp.tsx`); they are inlined by Metro from
-`process.env.EXPO_PUBLIC_*` at bundle time. For the **exact authorized EAS
-preview build** these are supplied as EAS build environment variables so the
-on-device evidence carries a reliable, exact build association and a stable
-common test-run/phase id.
+`process.env.EXPO_PUBLIC_*` at bundle time. To reach the **remote EAS cloud
+builder** (so the on-device evidence carries an exact-build association and a
+stable campaign id), they must be supplied through EAS Build's **cloud
+environment mechanism**, not local shell exports alone — a `export` in a local
+terminal does not exist in the remote build worker.
 
-- `EXPO_PUBLIC_T7A_BUILD_COMMIT` — the **exact git commit SHA** that produced
-  this exact long EAS preview build. Supply it as the EAS Build environment
-  variable with the commit of the authorized SHA (e.g. the `t7a-verify` HEAD)
-  at submit time. It must equal the SHA the exact-head preflight ran on.
-- `EXPO_PUBLIC_T7A_PHASE` — a **stable common test-run/phase identifier** (e.g.
-  `t7a-verify-initial`) shared across all exports of this verification campaign
-  (before and after app restart) so before/after-restart evidence JSON exports
-  correlate with each other. Do not rotate it within a campaign.
+## Recommended mechanism: EAS Build environment variables
 
-## How to supply on the EAS build (authorized) step
+`EXPO_PUBLIC_*` inlining happens during the Metro bundle step, which runs **on
+the EAS cloud builder**. Supply both as EAS Build environment variables for the
+exact authorized preview build. EAS applies project-level environment
+variables from the EAS project (set via the Expo dashboard → Build Settings →
+Environment Variables, or `eas env:create`), and they are available to every
+EAS build on that project. Setting them there guarantees they are present in
+the remote builder for the authorized SHA.
 
-EAS Build reads `EXPO_PUBLIC_*` from the machine environment at bundle time.
-Pass them when submitting the authorized preview build, e.g.:
+- `EXPO_PUBLIC_T7A_BUILD_COMMIT` — the exact git commit SHA being built.
+  Set it to the exact authorized `t7a-verify` SHA before submitting the build.
+- `EXPO_PUBLIC_T7A_PHASE` — a stable, human-readable campaign/phase id shared
+  across all exports of the campaign (e.g. `t7a-verify-initial`), so
+  before/after-restart exports correlate. Do not rotate within a campaign.
 
-```sh
-export EXPO_PUBLIC_T7A_BUILD_COMMIT="$(git rev-parse HEAD)"
-export EXPO_PUBLIC_T7A_PHASE="t7a-verify-initial"
-npx eas-cli build --platform android --profile preview --non-interactive
+## Alternative: per-profile env in `eas.json` (committed)
+
+A reproducible, committed option is to pin the values in the EAS build profile:
+
+```json
+{
+  "cli": { "version": ">= 13.0.0", "appVersionSource": "local" },
+  "build": {
+    "preview": {
+      "distribution": "internal",
+      "android": { "buildType": "apk" },
+      "env": {
+        "EXPO_PUBLIC_T7A_PHASE": "t7a-verify-initial",
+        "EXPO_PUBLIC_T7A_BUILD_COMMIT": "<exact-sha>"
+      }
+    }
+  }
+}
 ```
 
-Because `EXPO_PUBLIC_*` are inlined into the JS bundle at build time, the
-built APK's evidence `build.commit` and `run.phaseId` are fixed for that exact
-artifact — they cannot be spoofed after the build and are reproducible for the
-exact authorized revision. No new persistence subsystem is introduced.
+Use ONLY the exact authorized commit SHA in place of `<exact-sha>` for the
+build; keep `EXPO_PUBLIC_T7A_PHASE` fixed across the campaign.
+
+## Why not plain local exports
+
+`export EXPO_PUBLIC_...` in a shell only sets the variable in that shell; the
+EAS cloud builder is a separate process/worker and does not see it. The value
+must be provided to EAS (project environment variables or `eas.json` profile
+`env`) so it is present at Metro bundle time on the worker.
+
+## Constraint
+
+No remote EAS project/configuration change has been made and none will be made
+until separately authorized. This document only specifies the mechanism for the
+authorized build step. The built APK's `build.commit` and `run.phaseId` are
+inlined at bundle time, are fixed for that exact artifact, and are reproducible
+for the exact authorized revision.

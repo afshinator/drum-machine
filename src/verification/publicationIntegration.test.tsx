@@ -60,50 +60,56 @@ function createStubTransport(): TransportEngine {
 /**
  * F3.1 integration: drives the ACTUAL PatternGrid publication mechanism via the
  * optional onDocumentPublished seam. Does NOT manually invoke the recorder or
- * document reader after each edit.
+ * document reader after each edit. Retains the ACTUAL getDocument provider
+ * passed to createTransportEngine and, inside each publication callback,
+ * asserts that provider returns the same document/revision as the callback
+ * argument (a read-only assertion, not a recording trigger).
  */
 describe('PatternGrid committed-publication observer (T7A F3.1 integration)', () => {
   it('records two distinct edits before any transport document read, each with its own revision', async () => {
     const published: PublishedRecord[] = [];
+    let provider: (() => MusicalDocument) | null = null;
     const utils = await render(
       <PatternGrid
         storage={saveNullStorage()}
-        createTransportEngine={() => createStubTransport()}
-        onDocumentPublished={(document, source) =>
-          published.push({ ...recordOf(document, source) })
-        }
+        createTransportEngine={(getDocument) => {
+          provider = getDocument;
+          return createStubTransport();
+        }}
+        onDocumentPublished={(document, source) => {
+          // Assertion (read-only): the transport provider reflects the same doc/revision.
+          expect(provider?.().revision).toBe(document.revision);
+          published.push({ ...recordOf(document, source) });
+        }}
       />,
     );
     await waitFor(() => {
-      // Only after lod settled; the transport is never asked to read the document
-      // for playback here, so this proves publication is independent of reads.
+      expect(provider).not.toBeNull();
     });
 
-    // Initial publication resolves as a LOAD (empty new project), not an edit.
     expect(published.some((p) => p.kind === 'load')).toBe(true);
 
-    // Two distinct edits, both recorded with their own revisions.
     await fireEvent.press(utils.getByTestId('cell-kick-0'));
     await fireEvent.press(utils.getByTestId('cell-snare-2'));
 
     const edits = published.filter((p) => p.kind === 'edit');
     expect(edits.length).toBe(2);
     const revisions = edits.map((e) => e.revision);
-    // Distinct, ascending revisions.
     expect(new Set(revisions).size).toBe(2);
     const [r0, r1] = [revisions[0] ?? 0, revisions[1] ?? 0];
     expect(r1).toBeGreaterThan(r0);
-    // Each carries the published document identity (changed hit present).
     expect(edits[0]?.document.hits.some((h) => h.trackId === 'kick')).toBe(true);
   });
 
   it('observes an edit while transport is stopped without starting playback', async () => {
     const published: PublishedRecord[] = [];
     let playCalled = 0;
+    let provider: (() => MusicalDocument) | null = null;
     const utils = await render(
       <PatternGrid
         storage={saveNullStorage()}
-        createTransportEngine={() => {
+        createTransportEngine={(getDocument) => {
+          provider = getDocument;
           const t = createStubTransport();
           const orig = t.play.bind(t);
           t.play = async () => {
@@ -112,34 +118,40 @@ describe('PatternGrid committed-publication observer (T7A F3.1 integration)', ()
           };
           return t;
         }}
-        onDocumentPublished={(document, source) =>
-          published.push({ ...recordOf(document, source) })
-        }
+        onDocumentPublished={(document, source) => {
+          expect(provider?.().revision).toBe(document.revision);
+          published.push({ ...recordOf(document, source) });
+        }}
       />,
     );
-    await waitFor(() => {});
+    await waitFor(() => {
+      expect(provider).not.toBeNull();
+    });
     const before = published.filter((p) => p.kind === 'edit').length;
 
     await fireEvent.press(utils.getByTestId('cell-kick-1'));
 
     const after = published.filter((p) => p.kind === 'edit').length;
     expect(after).toBe(before + 1);
-    // No playback was triggered to observe the edit.
     expect(playCalled).toBe(0);
   });
 
   it('distinguishes a saved-document load from subsequent edits', async () => {
     const published: PublishedRecord[] = [];
+    let provider: (() => MusicalDocument) | null = null;
     const utils = await render(
       <PatternGrid
         storage={savedStorage()}
-        createTransportEngine={() => createStubTransport()}
-        onDocumentPublished={(document, source) =>
-          published.push({ ...recordOf(document, source) })
-        }
+        createTransportEngine={(getDocument) => {
+          provider = getDocument;
+          return createStubTransport();
+        }}
+        onDocumentPublished={(document, source) => {
+          expect(provider?.().revision).toBe(document.revision);
+          published.push({ ...recordOf(document, source) });
+        }}
       />,
     );
-    // Wait for the async load to publish the saved document.
     await waitFor(() => {
       expect(published.some((p) => p.kind === 'load' && p.revision === 40)).toBe(true);
     });
@@ -148,12 +160,44 @@ describe('PatternGrid committed-publication observer (T7A F3.1 integration)', ()
 
     const load = published.filter((p) => p.kind === 'load');
     const edits = published.filter((p) => p.kind === 'edit');
-    // The load is recorded as 'load' with the saved revision.
     expect(load.length).toBeGreaterThanOrEqual(1);
     expect(load.at(-1)?.revision).toBe(40);
-    // Subsequent user edit is recorded as 'edit', distinct from the load.
     expect(edits.length).toBe(1);
     expect(edits[0]?.revision).toBeGreaterThan(40);
+  });
+
+  it('keeps the transport provider in sync across undo and redo (F3.1)', async () => {
+    const published: PublishedRecord[] = [];
+    let provider: (() => MusicalDocument) | null = null;
+    const utils = await render(
+      <PatternGrid
+        storage={saveNullStorage()}
+        createTransportEngine={(getDocument) => {
+          provider = getDocument;
+          return createStubTransport();
+        }}
+        onDocumentPublished={(document, source) => {
+          expect(provider?.().revision).toBe(document.revision);
+          published.push({ ...recordOf(document, source) });
+        }}
+      />,
+    );
+    await waitFor(() => {
+      expect(provider).not.toBeNull();
+    });
+
+    await fireEvent.press(utils.getByTestId('cell-kick-0'));
+    await fireEvent.press(utils.getByTestId('cell-snare-0'));
+    const editRevsBeforeUndo = published.filter((p) => p.kind === 'edit').map((p) => p.revision);
+    expect(editRevsBeforeUndo.length).toBe(2);
+
+    await fireEvent.press(utils.getByTestId('undo-button'));
+    await fireEvent.press(utils.getByTestId('redo-button'));
+
+    const editRevsAfter = published.filter((p) => p.kind === 'edit').map((p) => p.revision);
+    // Undo then redo produced two further publications, each in sync with provider.
+    expect(editRevsAfter.length).toBe(4);
+    expect(new Set(editRevsAfter).size).toBeGreaterThan(1);
   });
 });
 
